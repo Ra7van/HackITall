@@ -17,12 +17,15 @@ def main() -> None:
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--label", default="")
     ap.add_argument("--log-level", default="INFO")
+    ap.add_argument("--record-raw", action="store_true",
+                    help="also write every stream event, raw, to <log-dir>/<label>_<stamp>.events.jsonl")
     a = ap.parse_args()
     if not a.api_key:
         ap.error("--api-key (or SPICE_API_KEY) is required")
     logging.basicConfig(level=getattr(logging, a.log_level.upper(), logging.INFO),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    bot = Bot(a.server, a.api_key, BotConfig.load(a.config), log_dir=a.log_dir, label=a.label)
+    bot = Bot(a.server, a.api_key, BotConfig.load(a.config), log_dir=a.log_dir, label=a.label,
+              record_raw=a.record_raw)
     try:
         bot.run()
     except KeyboardInterrupt:

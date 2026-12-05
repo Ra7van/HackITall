@@ -160,3 +160,19 @@ python tools\match.py --map-id 2 --ticks 200 --tick-ms 2000 --round-s 3 --start-
 - 3 runde de tuning (16 meciuri): toate variantele noastre au terminat peste adversarii de test în fiecare meci. Diferențele dintre variante sunt de ±10%, cât zgomotul dat de norocul la licitație.
 - Două hărți generate de 40 de outposturi, 20 de echipe, tick de 2 s: cei 10 boți ai noștri pe locurile 1–10. Preluarea stream-ului a fost recuperată în același tick. Un bot oprit forțat la tick-ul 80 a reluat la tick-ul 85 fără să refacă deschiderea (`resume_midgame` în log).
 - Corecturi din aceste teste: anularea pentru raft plin e acum o decizie economică (risipă −60%); marja ofertei finale e 260 ms (oferte întârziate: 9% → 1%).
+
+## Înregistrarea meciurilor (pe serverul altei echipe)
+
+Două procese, pornite în LOBBY:
+
+```bash
+python3 -u -m spicebot --server http://HOST:PORT --api-key CHEIA_NOASTRA --label scrim --record-raw
+```
+```bash
+python3 -u tools/recorder.py --server http://HOST:PORT --api-key CHEIA_NOASTRA [--spectator-key CHEIA_SPECTATOR]
+```
+
+- `--record-raw`: botul scrie tot stream-ul primit (licitația completă, clasamentul pe tick, ratingurile pe zone, piața și contractele noastre) în `logs/<label>_<data>.events.jsonl`. Nu schimbă deciziile.
+- `tools/recorder.py` face câte un folder pentru fiecare joc, automat: `recordings/<server>/<data>_<joc>/` cu `meta.json`, `snapshots.jsonl` (captură REST pe fiecare tick), `events.jsonl` (stream-ul spectatorului), `final.json`, `bot/` (logurile botului din acel joc) și `theirs/` (logurile primite de la alte echipe).
+- Cu cheia noastră folosește doar REST (un al doilea stream cu cheia noastră i-ar fura stream-ul botului). Cu cheie de spectator vede în plus prețurile tuturor magazinelor și stocul magazinelor deținute. Nu apelează niciodată `/admin`.
+- Se oprește cu Ctrl+C; jocul curent se salvează la oprire. `recordings/` nu intră în git.

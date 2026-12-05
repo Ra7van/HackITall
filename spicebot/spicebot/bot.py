@@ -36,7 +36,8 @@ class JsonlLogger:
 
 
 class Bot:
-    def __init__(self, server: str, api_key: str, cfg: BotConfig, log_dir: str = "logs", label: str = "") -> None:
+    def __init__(self, server: str, api_key: str, cfg: BotConfig, log_dir: str = "logs", label: str = "",
+                 record_raw: bool = False) -> None:
         self.server = server
         self.api_key = api_key
         self.cfg_template = cfg
@@ -45,6 +46,11 @@ class Bot:
         self.sse = SseClient(server, api_key, self.events)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.jlog = JsonlLogger(os.path.join(log_dir, f"{label or api_key[:8]}_{stamp}.jsonl"))
+        # optional raw copy of every stream event (for match recordings); never affects decisions
+        self.raw_events = None
+        if record_raw:
+            self.raw_events = open(os.path.join(log_dir, f"{label or api_key[:8]}_{stamp}.events.jsonl"), "a",
+                                   encoding="utf-8")
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.memory_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "memory")
         self.stop_flag = threading.Event()
@@ -107,6 +113,8 @@ class Bot:
             except queue.Empty:
                 name = None
             try:
+                if name and self.raw_events is not None:
+                    self._record_raw(name, data, recv)
                 if name:
                     self._dispatch(name, data, recv)
                 # decision trigger
@@ -125,6 +133,14 @@ class Bot:
                 self.jlog("error", where="loop", err=repr(e))
 
     # ------------------------------------------------------------------ events
+    def _record_raw(self, name: str, data, recv: float) -> None:
+        try:
+            self.raw_events.write(json.dumps({"t": round(recv / 1000.0, 3), "event": name, "data": data},
+                                             default=str) + "\n")
+            self.raw_events.flush()
+        except (OSError, ValueError) as e:
+            log.warning("raw event log failed: %s", e)
+
     def _dispatch(self, name: str, data, recv: float) -> None:
         w = self.world
         if name == "__connected__":

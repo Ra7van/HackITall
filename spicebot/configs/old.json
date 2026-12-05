@@ -1,0 +1,10 @@
+{
+  "clock_sync_v2": false,
+  "adaptive_budget": false,
+  "bargain_bids": false,
+  "adaptive_margin": false,
+  "two_shot": false,
+  "opening_cash_floor_duration": 0,
+  "price_hold_ticks": 0.0,
+  "rating_floor": false
+}

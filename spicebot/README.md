@@ -44,6 +44,8 @@ python -u -m spicebot --server https://URL-PRIMIT --api-key CHEIA-NOASTRA --labe
 | `valuation_v2` (`share_exponent` 0.5, `shelf_cap_value`) | da | cea mai bună medie în două suite de robustețe (+6% față de CUR, 90% probabilitate să fie mai bună) |
 | **contra-strategii licitație** | da | `arbitrage_strength` 0.8, `patience_bonus` 0.5, `smart_amount`, `denial_weight` 0.3, `weak_cash_weight` 0.85; **+23%** față de configurația anterioară, câștig în 5 din 6 meciuri |
 
+| **ceas + buget adaptiv + snipe învățat + rating floor** (5 dec) | da | pornite toate la cererea echipei după meciurile de antrenament din 5 dec; **încă nevalidate în turneu**. Lista flag-urilor e în `docs/superpowers/plans/2026-12-05-buget-licitatie-adaptiv.md` (Addendum). Comportamentul vechi: `--config configs/old.json` |
+
 ### Contra-strategii la licitație (contra echipelor care sortează și ofertează în ultima clipă)
 
 | Flag | Ce face |

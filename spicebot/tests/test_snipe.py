@@ -69,7 +69,7 @@ class SnipeTest(unittest.TestCase):
 
     def test_no_pings_when_flag_off(self):
         rest = FakeRest(rtt=20.0)
-        eng = make(rest, clock_sync_v2=True)
+        eng = make(rest, clock_sync_v2=True, adaptive_margin=False)
         ends = rest.server_ms() + 1700.0
         eng._snipe(RoundPlan(round_id=1, store_id=1, ends_at=ends, cap=500, amount=120))
         self.assertEqual(rest.pings, 0)

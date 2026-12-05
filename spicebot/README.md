@@ -28,6 +28,28 @@ python -u -m spicebot --server https://URL-PRIMIT --api-key CHEIA-NOASTRA --labe
 | `pricing.py` | Îngheț fără stoc, MPC până la finalul jocului (ține cont de stocul real), preț de raritate, final de joc |
 | `bot.py` | Bucla de evenimente, fazele jocului, jocuri consecutive, buget de calcul adaptiv |
 
+## Test 6 dec: funcțiile noi pornite implicit (commit aed2078)
+
+Două meciuri locale (tick de 1 s, runde de 5 s, ca pe serverul de probă), câte 2–3 copii pe variantă:
+
+| Variantă | Scoruri |
+|---|---|
+| `configs/safe_new.json`: ceas și moment de ofertă noi, **fără** `rating_floor`, `adaptive_budget`, `two_shot` | **351k, 304k** |
+| `configs/old.json`: comportamentul de dinainte | 278k, 249k / 335k, 306k, 247k |
+| implicit pe `main` (toate funcțiile noi) | 230k, 195k / 238k, 157k, 70k |
+
+Cauza: cu `rating_floor`, prețul mediu scade la 29–34 față de 43, deci marja per unitate de la ~20 la 5–10. Volumul se dublează, dar profitul scade. Bugetul adaptiv cheltuie 84–88k la licitație față de 35–72k.
+
+Până la o validare în suită, pentru meciuri folosiți: `--config configs/safe_new.json`.
+
+Pornire meci (boți + evenimente brute + recorder REST pentru datele publice ale tuturor echipelor):
+
+```powershell
+python tools\launch_multi.py --server http://HOST:8080 --keys-file keys_X.json --log-dir logs\joc --record-raw --recorder --assign "Team 1=configs/safe_new.json"
+```
+
+Panou live (doar citire): `python -u tools\watch.py --server http://HOST:8080 --keys-file keys_X.json --team "Team 1" --names logs\joc\names.json --events "logs\joc\Team_1_*.events.jsonl"`
+
 ## Configurația finală (rezultatul tuning-ului)
 
 | Reglaj | Valoare | De ce |

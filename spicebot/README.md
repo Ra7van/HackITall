@@ -40,6 +40,8 @@ python -u -m spicebot --server https://URL-PRIMIT --api-key CHEIA-NOASTRA --labe
 | `learn_across_games` | da | aceeași echipă, același bot în toate cele 3 runde |
 | `mpc_refine` | nu | netestat separat; varianta care îl includea a ieșit mai slab |
 | `rival_bid_model` | da | parte din contra-strategii (mai jos) |
+| `queue_aware_supply` | da | contract blocat în coadă: anulat la a doua ratare, banii refolosiți la alt furnizor; goluri de stoc 17,2% → 6,5%, scor +5% (suita `robust3`) |
+| `valuation_v2` (`share_exponent` 0.5, `shelf_cap_value`) | da | cea mai bună medie în două suite de robustețe (+6% față de CUR, 90% probabilitate să fie mai bună) |
 | **contra-strategii licitație** | da | `arbitrage_strength` 0.8, `patience_bonus` 0.5, `smart_amount`, `denial_weight` 0.3, `weak_cash_weight` 0.85; **+23%** față de configurația anterioară, câștig în 5 din 6 meciuri |
 
 ### Contra-strategii la licitație (contra echipelor care sortează și ofertează în ultima clipă)

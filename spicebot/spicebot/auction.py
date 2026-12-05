@@ -327,7 +327,10 @@ class AuctionEngine:
             est_demand = avg_cust * self.est.dpc * max(0.0, 1 - p_star / R) * 1.3
         b0 = int(self.s.get("startingBalance", 0)) or self.w.balance or 0
         per_store = max(int(self.cfg.reserve_min_frac * b0), int(est_demand * u * self.cfg.reserve_boot_ticks))
-        return per_store * n_stores
+        # Cap: with expensive goods a fixed number of boot ticks can exceed the whole starting cash (seen on a
+        # map with 3x prices: no bids at all). The opening scales its contracts to the cash left, so a share
+        # of the starting cash is enough.
+        return min(per_store * n_stores, int(self.cfg.reserve_max_frac * b0)) if b0 else per_store * n_stores
 
     def decide(self, ev: dict) -> RoundPlan | None:
         rid = int(ev["roundId"])
@@ -355,11 +358,19 @@ class AuctionEngine:
         else:
             alt = 0.0
         must = pending_after < need or (pending_after <= need + 1 and scarcity >= 1.0)
+        progress_now = len(self.w.closed_rounds) / max(1, len(self.w.stores))
+        # never end the auction with zero stores: without one we cannot trade at all (DNQ)
+        urgent = not held and progress_now >= self.cfg.urgent_after_progress
+        must = must or urgent
         ratio = my_v / alt if alt > 1e-9 else 10.0
         balance = self.w.balance or int(self.s.get("startingBalance", 0))
         free = balance - self.reserve_needed(len(held) + need)
         if free <= 0:
             free = max(0, balance - self.reserve_needed(len(held) + 1)) if must else 0
+        if free <= 0:
+            self.jlog("auction_skip", round=rid, store=sid, reason="no_free_budget", balance=balance,
+                      reserve=self.reserve_needed(len(held) + need))
+            return None
         if need >= 2:
             share = self.cfg.first_store_budget_share + self.cfg.great_store_bonus_share * max(0.0, min(1.0, ratio - 1.0))
             cash_cap = int(free * min(0.85, share))

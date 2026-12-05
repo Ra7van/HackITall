@@ -90,7 +90,13 @@ def main() -> None:
 def summarize(res_path: str) -> None:
     rows = [json.loads(x) for x in open(res_path, encoding="utf-8") if x.strip()]
     rel: dict[str, list[float]] = {}
-    print(f"\n{'scenario':42s} " + " ".join(f"{g:>7s}" for g in ("CUR", "V2A", "V2B", "V2C", "SORTER")) + "   verify(ours) P/A")
+    groups: list[str] = []
+    for r in rows:
+        for v in (r.get("variants") or {}).values():
+            if group(v) not in groups:
+                groups.append(group(v))
+    groups = sorted(groups, key=lambda g: (g == "SORTER", g != "CUR", g))
+    print(f"\n{'scenario':42s} " + " ".join(f"{g:>7s}" for g in groups) + "   verify(ours) P/A")
     for r in rows:
         vm = r.get("variants") or {}
         s = {e["teamName"]: e["score"] for e in r["lb"]}
@@ -107,11 +113,10 @@ def summarize(res_path: str) -> None:
                 continue
             prob += sum(1 for c in rep["checks"] if c["status"] == "PROBLEMA")
             aten += sum(1 for c in rep["checks"] if c["status"] == "ATENTIE")
-        cells = " ".join(f"{statistics.mean(by[g]) / base:7.2f}" if g in by else f"{'-':>7s}"
-                         for g in ("CUR", "V2A", "V2B", "V2C", "SORTER"))
+        cells = " ".join(f"{statistics.mean(by[g]) / base:7.2f}" if g in by else f"{'-':>7s}" for g in groups)
         print(f"{(r.get('scenario') or {}).get('name', '?')[:42]:42s} {cells}   {prob}/{aten}")
     print(f"{'MEAN vs CUR':42s} " + " ".join(
-        f"{statistics.mean(rel[g]):7.2f}" if g in rel else f"{'-':>7s}" for g in ("CUR", "V2A", "V2B", "V2C", "SORTER")),
+        f"{statistics.mean(rel[g]):7.2f}" if g in rel else f"{'-':>7s}" for g in groups),
         flush=True)
 
 

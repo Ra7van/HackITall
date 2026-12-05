@@ -65,12 +65,16 @@ def main() -> None:
             "participatingTeamIds": roster, "mapId": a.map_id}
     body.update(json.loads(a.extra))
     st, res = admin(a.server, a.secret, "POST", "/admin/game/init", body)
-    if st == 409 and "still active" in str(res):
+    for _attempt in range(12):
+        if not (st == 409 and "still active" in str(res)):
+            break
+        # a previous (aborted) game is still running on the local server: cancel it, then retry
         import re as _re
         m = _re.search(r"Game (\d+)", str(res))
         if m:
             admin(a.server, a.secret, "POST", f"/admin/game/{m.group(1)}/cancel")
-            st, res = admin(a.server, a.secret, "POST", "/admin/game/init", body)
+        time.sleep(5)
+        st, res = admin(a.server, a.secret, "POST", "/admin/game/init", body)
     if st >= 300:
         print("init failed", st, res)
         sys.exit(1)

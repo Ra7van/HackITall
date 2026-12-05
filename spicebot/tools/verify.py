@@ -195,7 +195,7 @@ def verify_team(team: str, files: list[str]) -> Report:
     rep.add("Preturi", "OK" if not zero and not sold_frozen else "PROBLEMA",
             f"{len(zero)} preturi <= 0; {sold_frozen} vanzari cu pret de inghet")
     # 9. stock
-    store_ticks = so = 0
+    store_ticks = so = raw_zero = 0
     sold_units = waste = 0
     for r in dec:
         sold_units += sum((r.get("sold") or {}).values())
@@ -203,15 +203,24 @@ def verify_team(team: str, files: list[str]) -> Report:
             waste += max(0, q - (r.get("delivered") or {}).get(s, 0))
         if r["tick"] <= 5:
             continue
+        prev = by_t.get(r["tick"] - 1) or {}
         for s, inv in (r.get("inv") or {}).items():
-            if (r.get("prices") or {}).get(s, 0) >= FREEZE:
+            if (prev.get("prices") or {}).get(s, 0) >= FREEZE:
                 continue
             store_ticks += 1
-            if inv == 0:
+            if inv != 0:
+                continue
+            raw_zero += 1
+            # a real stockout = demand at our price left unserved. A shelf-bound store that sells exactly what
+            # it planned (price chosen so that demand ~= shelf) ends at 0 on purpose and is not counted.
+            fc = (prev.get("forecasts") or {}).get(s)
+            sold = (r.get("sold") or {}).get(s, 0)
+            if fc is None or sold < 0.97 * fc - 1:
                 so += 1
     so_share = so / store_ticks if store_ticks else 0
     rep.add("Stoc: tick-uri fara marfa", grade(so_share, *T_STOCKOUT),
-            f"{so} din {store_ticks} ({so_share:.1%}), dupa primele 5 tick-uri")
+            f"{so} din {store_ticks} ({so_share:.1%}) cu cerere nesatisfacuta; "
+            f"{raw_zero} tick-uri cu raftul golit (inclusiv vanzari complete planificate)")
     w_share = waste / sold_units if sold_units else 0
     rep.add("Stoc: marfa aruncata (raft plin)", grade(w_share, *T_WASTE),
             f"{waste:,} unitati aruncate la {sold_units:,} vandute ({w_share:.1%})")

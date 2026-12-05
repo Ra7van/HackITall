@@ -38,6 +38,7 @@ class SupplyPlanner:
         self.overflow_streak: dict[int, int] = {}
         self.opened = False
         self.unit_cost_hist: list[float] = []
+        self.contested_until: dict[int, int] = {}   # supplier -> tick until which we treat it as crowded
 
     # ------------------------------------------------------------------ game length
     def probe_duration(self, store_id: int) -> None:
@@ -92,7 +93,10 @@ class SupplyPlanner:
             if c.status == "ACTIVE" and c.end_tick >= tau:
                 tot += c.qty
             elif c.status == "QUEUED" and c.end_tick >= tau and tau >= self.w.tick + 2:
-                tot += c.qty
+                # queue_aware_supply: after a first missed activation the contract still counts (no paying
+                # twice while cash is tight); after a second miss it is cancelled for its refund and replaced
+                if not self.cfg.queue_aware_supply or self.w.tick - c.submitted_tick < 2:
+                    tot += c.qty
         for p in self.pending:
             if p.store_id == store_id and p.end_tick >= tau and tau >= p.submit_tick + 2:
                 tot += p.qty
@@ -153,6 +157,9 @@ class SupplyPlanner:
             if left <= 0:
                 break
             free = s.free - self._queued_on(s.id)
+            crowded = self.cfg.queue_aware_supply and self.contested_until.get(s.id, -1) >= self.w.tick
+            if crowded:
+                free = int(free * 0.5)   # one of our contracts just got stuck here: hidden queue ahead of us
             if opening:
                 free = int(free * 0.35)   # everyone piles on at tick 0: be modest per supplier
             else:
@@ -165,7 +172,7 @@ class SupplyPlanner:
             if part < max(3, int(0.15 * qty)) and part < left:
                 continue
             offered = s.price
-            contested = opening or s.free < 0.35 * s.capacity
+            contested = opening or s.free < 0.35 * s.capacity or crowded
             premium = max(1, int(round(self.cfg.supplier_premium_frac * s.price))) if self.cfg.supplier_premium_frac > 0 else 0
             if contested and premium > 0:
                 nxt = next((x.price for x in by_price[i + 1:] if x.price > s.price), s.price + premium)
@@ -316,10 +323,15 @@ class SupplyPlanner:
             if c.status != "QUEUED":
                 continue
             waited = t - c.submitted_tick
+            if self.cfg.queue_aware_supply:
+                self.contested_until[c.supplier_id] = t + self.cfg.contested_ticks
             # each waited tick loses 1/duration of the contract; cancelling loses penalty% => wait
             # up to penalty% * duration ticks before giving up
             patience = max(self.cfg.queued_patience_ticks,
                            int(self.cfg.queued_wait_frac * self.est.p.cancel_penalty_pct / 100.0 * c.duration))
+            if self.cfg.queue_aware_supply:
+                # cancel on the second missed activation and buy elsewhere with the refunded cash
+                patience = self.cfg.queued_patience_ticks
             if waited <= patience or c.end_tick - t <= 1:
                 continue
             sup = self.w.suppliers.get(c.supplier_id)
@@ -330,6 +342,10 @@ class SupplyPlanner:
                       waited=waited, status=r.status, code=r.error_code)
             if r.ok:
                 c.status = "CANCELLED"
+                if self.cfg.queue_aware_supply:
+                    # the refund is credited now; let this tick's planning use it
+                    pen = self.est.p.cancel_penalty_pct / 100.0
+                    self.w.balance += int(c.qty * c.offered * c.duration * (1 - pen))
 
     def _cancel_for_overflow(self, sid: int, excess: int) -> None:
         """Cancel the contract whose cancellation saves the most: discarded units avoided over its

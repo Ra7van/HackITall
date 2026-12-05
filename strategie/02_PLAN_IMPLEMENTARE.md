@@ -381,8 +381,13 @@ Teste de robustețe (2 hărți generate de 40 de magazine, 20 de echipe, tick de
 
 Contra-strategii la licitație (turneu cu 20 de echipe pe o hartă de 40, contra a 10 boți care sortează după raft + populație și ofertează în ultima clipă): toate împreună dau **+23%** față de configurația anterioară (câștig în 5 din 6 meciuri) și sunt pornite implicit. Cel mai bun sorter simplu a ieșit totuși peste noi (645k vs 566k, ~1,6 erori standard), deci evaluarea outposturilor trebuie revizuită: împărțirea egală a clienților și ignorarea raftului.
 
+Suite de robustețe (hărți și setări de joc intenționat diferite):
+- aprovizionarea care ține cont de coada furnizorilor reduce golurile reale de stoc de la 17% la 7%;
+- evaluarea v2 (cotă cu exponent 0,5 + plafon de raft) dă cea mai bună medie (+6%); ambele sunt pornite;
+- tot suitele au găsit și corectat trei probleme: rezerva de cash dependentă de prețuri, lipsa siguranței anti-zero outposturi și o capcană de cash în aprovizionare.
+
 Rămase deschise:
-- evaluarea outposturilor: populația totală a zonei (câștigăm des ratingul) și limita raftului;
+- din 156 de jocuri analizate, ce outposturi câștigăm explică cea mai mare parte din diferențe, iar estimarea noastră de valoare se corelează doar 0,16 cu rezultatul real. Următorul pas: evaluare învățată din date, garanția celui de-al doilea outpost, clasament contra tuturor versiunilor;
 - latența reală a rețelei de concurs pentru oferta din ultima clipă (de măsurat duminică dimineață).
 
 Runbook-ul pentru duminică (§14) se completează cu:

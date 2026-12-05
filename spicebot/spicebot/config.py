@@ -20,6 +20,8 @@ class BotConfig:
     pair_completion_prob: float = 0.45       # chance we also win the partner store of a zone
     reserve_boot_ticks: int = 10             # working capital kept per store: demand * cost * ticks
     reserve_min_frac: float = 0.06           # minimum working capital per store, as a share of the starting cash
+    reserve_max_frac: float = 0.35           # total working-capital reserve never exceeds this share of the starting cash
+    urgent_after_progress: float = 0.4       # with zero stores after this share of the auction, bid as if we must win
     first_store_budget_share: float = 0.55   # share of free budget for the 1st of 2 needed stores
     great_store_bonus_share: float = 0.20    # extra share for a clearly superior store
     bid_aggressiveness: float = 0.85         # fraction of our cap we snipe with (if above high+inc)
@@ -40,9 +42,9 @@ class BotConfig:
     denial_weight: float = 0.3               # value of blocking a rival's zone monopoly (customer-equivalents per pop)
     weak_cash_weight: float = 0.85           # weight of a cash-poor rival's store in zone shares (<1 = weaker competitor)
     # valuation v2 (off = previous valuation)
-    valuation_v2: bool = False
-    share_exponent: float = 1.0              # zone share = (ours/total)**exp; <1 leans toward the whole zone (we win ratings)
-    shelf_cap_value: bool = False            # cap a store's value by what its shelf can sell per tick
+    valuation_v2: bool = True                # best mean in two robustness suites (with share_exponent 0.5 + shelf cap)
+    share_exponent: float = 0.5              # zone share = (ours/total)**exp; <1 leans toward the whole zone (we win ratings)
+    shelf_cap_value: bool = True             # cap a store's value by what its shelf can sell per tick
     # 'sorter' mode: imitate a naive rival (rank by shelf + population, fixed share of cash, last-moment bid)
     auction_mode: str = "value"              # value | sorter
     sorter_shelf_w: float = 1.0
@@ -63,6 +65,8 @@ class BotConfig:
     queued_patience_ticks: int = 1           # minimum ticks before cancelling a queued contract
     queued_wait_frac: float = 1.0            # patience = frac * penalty% * duration
     capacity_safety: float = 1.5             # only plan on free_capacity / this
+    queue_aware_supply: bool = True          # a contract stuck in a supplier queue is not counted as inflow; reorder elsewhere at once
+    contested_ticks: int = 8                 # treat a supplier as crowded this long after one of our contracts got stuck there
     overflow_cancel_ticks: int = 2
     overflow_cancel_frac: float = 0.03       # consider cancelling once the projected overflow exceeds this share of the shelf
     overflow_cancel_min_units: int = 5

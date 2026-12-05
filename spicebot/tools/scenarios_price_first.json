@@ -1,0 +1,44 @@
+[
+ {
+  "name": "split-shelves,price60,k2.5,dpc1.2",
+  "mapId": 5,
+  "extra": {
+   "demandElasticityK": 2.5,
+   "demandPerCustomer": 1.2
+  }
+ },
+ {
+  "name": "random-shelves",
+  "mapId": 4,
+  "extra": {}
+ },
+ {
+  "name": "zone-shelves,price8,pop600,k4,cash300k",
+  "mapId": 6,
+  "extra": {
+   "demandElasticityK": 4.0,
+   "startingBalance": 300000
+  }
+ },
+ {
+  "name": "total-shelves,3/zone,frac0.2,delta0.08",
+  "mapId": 7,
+  "extra": {
+   "maxContractDurationFraction": 0.2,
+   "ratingDeltaScale": 0.08
+  }
+ },
+ {
+  "name": "zone-shelves,defaults",
+  "mapId": 2,
+  "extra": {}
+ },
+ {
+  "name": "random-shelves,dpc2,target0.7",
+  "mapId": 4,
+  "extra": {
+   "demandPerCustomer": 2.0,
+   "fulfillmentTarget": 0.7
+  }
+ }
+]

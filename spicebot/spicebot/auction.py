@@ -66,6 +66,7 @@ class AuctionEngine:
         self.snipes_missed = 0
         self.round_hist: dict[int, list[tuple[float, int, str | None]]] = {}   # (recv, high, leader) per round
         self.late_jumps: list[float] = []          # final / visible-at-snipe-time - 1 (persisted)
+        self.big_prices: list[float] = []          # price / starting cash of top stores (persisted)
         self.lost_bids = 0            # rounds lost in a row in which we sent a bid (reset on a win)
 
     # ------------------------------------------------------------------ persistent memory
@@ -82,6 +83,7 @@ class AuctionEngine:
             return
         self.rival_fracs = {k: list(v)[-60:] for k, v in (m.get("rival_fracs") or {}).items()}
         self.late_jumps = [float(x) for x in (m.get("late_jumps") or []) if isinstance(x, (int, float))][-200:]
+        self.big_prices = [float(x) for x in (m.get("big_prices") or []) if isinstance(x, (int, float))][-50:]
         if self.cfg.learn_across_games:
             if self.cfg.clock_drift_v3 and isinstance(m.get("clock_slope"), (int, float)):
                 self.clock.seed_slope(float(m["clock_slope"]))
@@ -364,6 +366,14 @@ class AuctionEngine:
             avg_cust = sum(z.pop for z in self.w.zones.values()) / max(1, len(self.w.stores))
             est_demand = avg_cust * self.est.dpc * max(0.0, 1 - p_star / R) * 1.3
         b0 = int(self.s.get("startingBalance", 0)) or self.w.balance or 0
+        if self.cfg.reserve_v2:
+            # what one shortest useful contract costs at a realistic demand (the old formula assumed 1.3x the
+            # demand of an average store and 10 ticks: ~35k of 100k held back in game 15, all of it then
+            # spent by the opening anyway). The opening scales to the cash left; sales pay from tick ~2.
+            est_demand /= 1.3
+            per_store = max(int(self.cfg.reserve_min_frac * b0),
+                            int(est_demand * u * self.cfg.reserve_boot_ticks_v2))
+            return min(per_store * n_stores, int(self.cfg.reserve_max_frac_v2 * b0)) if b0 else per_store * n_stores
         per_store = max(int(self.cfg.reserve_min_frac * b0), int(est_demand * u * self.cfg.reserve_boot_ticks))
         # Cap: with expensive goods a fixed number of boot ticks can exceed the whole starting cash (seen on a
         # map with 3x prices: no bids at all). The opening scales its contracts to the cash left, so a share
@@ -387,6 +397,10 @@ class AuctionEngine:
             return None
         if self.cfg.auction_mode == "sorter":
             return self._decide_sorter(ev, rid, sid, held, need)
+        skip = self._friendly_skip(rid, sid)
+        if skip:
+            self.jlog("auction_skip", round=rid, store=sid, reason=skip)
+            return None
         mv = self.marginal_values(sid)
         if self.cfg.multizone_priority > 0:
             # priority: own at least one store at the intersection of 2+ zones. While we have none, such stores
@@ -457,14 +471,29 @@ class AuctionEngine:
                 cash_cap = int(free * min(0.85, share))
             else:
                 cash_cap = int(free)
-            cap = cash_cap if must else int(cash_cap * max(0.3, min(1.0, ratio)))
+            big_rule = None
+            if self.cfg.big_store_budget and need >= 1 and not must:
+                big_rule = self._big_store_cap(sid, held, need, free, b0, cash_cap)
+                if big_rule is not None:
+                    cash_cap = big_rule[0]
+            if big_rule is not None and big_rule[1] == "big":
+                cap = cash_cap
+            else:
+                cap = cash_cap if must else int(cash_cap * max(0.3, min(1.0, ratio)))
+            if cap <= 0:
+                self.jlog("auction_skip", round=rid, store=sid, reason="keep_for_big", free=free,
+                          keep=self.expected_big_price(b0))
+                return None
         arb = 1.0
+        big_now = bool(self.cfg.big_store_budget and self.is_big(sid))
         if self.cfg.arbitrage_strength > 0 and not must:
             # value arbitrage: pay more where the crowd under-rates the store, less where it over-rates it
             pool_ids = list(mv)
             v_pct = self._percentile(my_v, [mv[k] for k in pool_ids])
             c_pct = self._percentile(self._consensus_score(sid), [self._consensus_score(k) for k in pool_ids])
             arb = max(0.6, min(1.4, 1.0 + self.cfg.arbitrage_strength * (v_pct - c_pct)))
+            if big_now:
+                arb = max(1.0, arb)      # the crowd rates top stores highly; that is no reason to pay less
             ceiling = max(int(free), top) if free > 0 else cap
             cap = min(int(cap * arb), ceiling)
         # never pay more than what any eligible rival can afford (+1)
@@ -513,6 +542,48 @@ class AuctionEngine:
                   share=round(share, 3) if share is not None else None, top=top, lost_bids=self.lost_bids,
                   two_shot=two, v2=v2, m=round(m_amt, 3), floor=floor)
         return plan
+
+    def _friendly_skip(self, rid: int, sid: int) -> str | None:
+        """Practice games with several of our bots: split the rounds among the friends that still need stores
+        and never enter a zone a friend already serves. Never applied when we would otherwise end empty."""
+        names = [n for n in (self.cfg.friendly_teams or []) if n and n != self.w.team_name]
+        if not names:
+            return None
+        held = [x for x, s in self.w.stores.items() if s.owner == self.w.team_name]
+        progress = len(self.w.closed_rounds) / max(1, len(self.w.stores))
+        if not held and progress >= self.cfg.urgent_after_progress:
+            return None
+        cap_s = self.cap_stores()
+        zones = set(self.w.stores[sid].zones)
+        for n in names:
+            if any(zones & set(self.w.stores[x].zones) for x in self.w.stores_of(n)):
+                return "friend_zone"
+        group = sorted([self.w.team_name] + [n for n in names if n in self.balances
+                                             and len(self.w.stores_of(n)) < cap_s])
+        if len(group) > 1 and rid % len(group) != group.index(self.w.team_name):
+            return "friend_round"
+        return None
+
+    def _big_store_cap(self, sid: int, held: list[int], need: int, free: int, b0: int,
+                       cash_cap: int) -> tuple[int, str] | None:
+        """One big + one cheap: winners of the practice games all had one top store (2 zones, ~2x the revenue
+        of ours). While we hold no top store and some are still to come, a cheap store may not eat the money
+        a top store will cost; a top store may take most of the free cash (the second, cheap store is
+        bought with what is left, and the zero-store/must rules still guarantee one)."""
+        have_big = any(self.is_big(x) for x in held)
+        if have_big:
+            return None
+        if self.is_big(sid):
+            return max(cash_cap, int(free * self.cfg.big_share)), "big"
+        if need < 2:
+            return None          # holding one store already: never risk ending with a single store
+        big_left = [x for x in self._pending_store_ids(sid) if self.is_big(x)]
+        if not big_left:
+            return None
+        keep = self.expected_big_price(b0)
+        if keep > free * self.cfg.big_share:
+            return None          # a top store is out of reach at the going price: do not starve for it
+        return min(cash_cap, max(0, free - keep)), "keep"
 
     def _bargain_plan(self, ev, rid, sid, free, balance, need, progress, q, d, ratio, my_v, alt) -> RoundPlan | None:
         """A store our patience skips can still be worth it if it goes cheap: bid high + 1 at the deadline,
@@ -600,6 +671,10 @@ class AuctionEngine:
                                     "winner": ev.get("currentLeader"), "outcome": ev.get("winOutcome")})
             self._observe_bid(rid, ev.get("currentLeader"), int(ev.get("currentHighBid") or 0))
             self._record_jump(rid, ev)
+            try:
+                self._record_big_price(ev)
+            except (KeyError, AttributeError):
+                pass
             plan = self.plans.get(rid)
             if plan:
                 plan.done = True
@@ -698,7 +773,27 @@ class AuctionEngine:
                   resets=self.clock.resets, reserve=round(dr.reserve, 1) if dr is not None else None)
 
     def _extra_memory(self) -> dict:
-        return {"late_jumps": [round(x, 4) for x in self.late_jumps[-200:]]}
+        return {"late_jumps": [round(x, 4) for x in self.late_jumps[-200:]],
+                "big_prices": [round(x, 4) for x in self.big_prices[-50:]]}
+
+    # ------------------------------------------------------------------ big-store budget
+    def is_big(self, sid: int) -> bool:
+        """A top store by what the crowd looks at (shelf + reachable population percentile on this map)."""
+        return self._consensus_score(sid) >= self.cfg.big_q
+
+    def expected_big_price(self, b0: int) -> int:
+        xs = sorted(self.big_prices)
+        frac = xs[len(xs) // 2] if len(xs) >= 2 else self.cfg.big_price_prior
+        return int(frac * b0)
+
+    def _record_big_price(self, ev: dict) -> None:
+        sid = self.w.store_by_name.get(ev.get("storeName"))
+        price = int(ev.get("currentHighBid") or 0)
+        b0 = int(self.s.get("startingBalance", 0))
+        if sid is None or b0 <= 0 or price <= 0 or not ev.get("currentLeader") or not self.is_big(sid):
+            return
+        self.big_prices.append(price / b0)
+        del self.big_prices[:-50]
 
     # ------------------------------------------------------------------ amount v2
     def seen_window_ms(self) -> float:

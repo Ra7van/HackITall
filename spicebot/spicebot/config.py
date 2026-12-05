@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, asdict, fields
+from dataclasses import dataclass, asdict, field, fields
 
 
 @dataclass
@@ -21,6 +21,15 @@ class BotConfig:
     reserve_boot_ticks: int = 10             # working capital kept per store: demand * cost * ticks
     reserve_min_frac: float = 0.06           # minimum working capital per store, as a share of the starting cash
     reserve_max_frac: float = 0.35           # total working-capital reserve never exceeds this share of the starting cash
+    # reserve v2 / big-store budget (6 Dec 2026, from game 15: the 35% reserve fixed Ra7van 2's cap at 27.8k for
+    # 7 rounds while 2-zone stores went for 44-83k; every winner owned one)
+    reserve_v2: bool = False
+    reserve_boot_ticks_v2: int = 6           # one shortest useful contract at a realistic demand
+    reserve_max_frac_v2: float = 0.25
+    big_store_budget: bool = False
+    big_q: float = 0.8                       # top store = crowd percentile (shelf + population) at least this
+    big_share: float = 0.8                   # a top store may take this share of the free cash
+    big_price_prior: float = 0.55            # expected top-store price / starting cash before observing any
     urgent_after_progress: float = 0.4       # with zero stores after this share of the auction, bid as if we must win
     first_store_budget_share: float = 0.55   # share of free budget for the 1st of 2 needed stores
     great_store_bonus_share: float = 0.20    # extra share for a clearly superior store
@@ -115,6 +124,13 @@ class BotConfig:
     rf_undercut: float = 0.08                # price this far below the zone average while under target
     rf_max_undercut: float = 0.15            # never further below the zone average than this
     rf_stop_frac: float = 0.1                # stop chasing in the last share of the game
+    # contested-zone rating (6 Dec 2026, from game 15): early, a small undercut in crowded zones; never above
+    # the zone average while a rival there is rated higher. Monopoly zones are untouched (rating does not matter)
+    rating_contest: bool = False
+    contest_frac: float = 0.4                # the early undercut applies in this first share of the game
+    contest_min_rivals: int = 2              # ... in zones with at least this many rival stores
+    contest_undercut: float = 0.03
+    contest_behind: float = 0.05             # 'behind' = our rating below the best rival's minus this
 
     # ---- contracts ----
     supplier_premium_frac: float = 0.04      # premium over the listed price on contested suppliers (min 1 unit)
@@ -153,6 +169,11 @@ class BotConfig:
     price_change_min_gain: float = 0.01
     endgame_frac: float = 0.05               # last share of the game where rating no longer pays off (min 5 ticks)
     defend_freeze: bool = True
+
+    # practice only: names of other teams run by us (e.g. two of our bots in one game). Our bots then split the
+    # rounds instead of bidding the same amount at the same moment, and avoid zones a friend already serves
+    # (game 15: both bought in the same 650-pop zone and tied on Goldsand). Leave empty in the competition.
+    friendly_teams: list = field(default_factory=list)
 
     # ---- ops ----
     decision_timeout_ms: int = 350

@@ -89,6 +89,11 @@ class PricingEngine:
                 if p2 < p:
                     p, mode = p2, mode + "+rfloor"
                     self.jlog("rating_floor", store=sid, **why)
+            if self.cfg.rating_contest and p < self.cfg.freeze_price and remaining > endgame_ticks:
+                p2, why = self.contest_price(sid, p, avail, u, t, end, ratings)
+                if p2 < p:
+                    p, mode = p2, mode + "+contest"
+                    self.jlog("rating_contest", store=sid, **why)
             # overflow guard: leftover after tomorrow's shopping + the delivery after it > shelf
             # => paid goods would be discarded; sell a bit more (bounded discount)
             if p < self.cfg.freeze_price and remaining > endgame_ticks:
@@ -146,6 +151,50 @@ class PricingEngine:
             return p, {}
         return q, dict(ours=round(ours, 3), target=round(target, 3), best_rival=round(max(rivals), 3),
                        avg=round(avg, 1), mpc=p, price=q)
+
+    # ------------------------------------------------------------------ contested-zone rating
+    def contest_price(self, sid, p, avail, u, t, end, ratings) -> tuple[int, dict]:
+        """Customers split by rating only among the stores of a zone, so rating is worth something only where
+        we have competitors. There, (a) early in the game price slightly under the zone average when the zone
+        is crowded, so our rating climbs faster than with service alone (winners of game 15 sat 3-7% under the
+        average until rating 5); (b) never price above the zone average while a rival is rated higher (game 15:
+        we ended above the average with a lower rating and lost share). A gentler rule than rating_floor,
+        which undercut by up to 15% and lost; never below cost markup, never into a stockout."""
+        mine = set(self.w.my_store_ids())
+        zones = list(self.w.stores[sid].zones)
+        rivals = [m for z in zones for m in self.w.zone_owned_members(z) if m not in mine]
+        if not rivals:
+            return p, {}
+        avgs = [self.est.zone_avg[z] for z in zones if self.est.zone_avg.get(z)]
+        if not avgs:
+            return p, {}
+        avg = min(avgs)
+        ours = float(ratings.get(sid, self.w.stores[sid].rating))
+        best = max(float(ratings.get(m, self.w.stores[m].rating)) for m in rivals)
+        rmax = float(getattr(self.p, "rmax", 5.0))
+        cap = None
+        rule = ""
+        crowded = max(sum(1 for m in self.w.zone_owned_members(z) if m not in mine) for z in zones)
+        if (t < self.cfg.contest_frac * max(1, end) and crowded >= self.cfg.contest_min_rivals
+                and ours < rmax - 1e-6):
+            cap, rule = avg * (1.0 - self.cfg.contest_undercut), "early"
+        if ours < best - self.cfg.contest_behind:
+            if cap is None or avg < cap:
+                cap, rule = avg, "behind"
+        if cap is None:
+            return p, {}
+        q = int(max(cap, u * self.cfg.price_floor_markup))
+        if q >= p:
+            return p, {}
+        if self.est.willing_for(sid, q, self.w.tick + 1, ratings) > avail:
+            fit = self._price_for_volume_max(sid, avail, ratings)
+            if fit is None:
+                return p, {}
+            q = max(q, fit)
+        if q >= p:
+            return p, {}
+        return q, dict(rule=rule, ours=round(ours, 3), best_rival=round(best, 3), avg=round(avg, 1),
+                       rivals=crowded, mpc=p, price=q)
 
     # ------------------------------------------------------------------ helpers
     def _static_opt(self, u: float, R: float) -> int:

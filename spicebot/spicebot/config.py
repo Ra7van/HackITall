@@ -59,7 +59,7 @@ class BotConfig:
     # ~4% and stepped every ~30 s, so the old minimum-offset estimate sent every bid ~1 s early)
     clock_sync_v2: bool = True
     # adaptive budget: the cap grows with auction progress, store quality and desperation
-    adaptive_budget: bool = True
+    adaptive_budget: bool = False            # off: spent 84-88k at the auction vs 35-72k without, lower score (6 Dec test)
     ab_share_start_first: float = 0.35       # share of free cash at progress 0 when we still need 2 stores
     ab_share_start_last: float = 0.6         # same when we need 1 store
     ab_quality_min: float = 0.7              # multiplier for the worst store (value percentile 0)
@@ -84,14 +84,15 @@ class BotConfig:
     am_reserve_decay_ms: float = 10.0
     am_lead_max_polls: float = 4.0           # the lead never exceeds this many poll intervals
     am_warm_pings: int = 3
-    two_shot: bool = True                    # a first bid one cooldown earlier, then the last-moment snipe
+    two_shot: bool = False                   # a first bid one cooldown earlier, then the last-moment snipe
     two_shot_desp: float = 0.6               # ... when desperation is at least this, or must, or a top store
     # opening: when cash is short, use contracts this short (0 = previous floor of max(6, X/3))
     opening_cash_floor_duration: int = 6
     # pricing
     price_hold_ticks: float = 0.5            # >0: keep the old price only if the new one gains less than
                                              # this many ticks of profit (0 = old 1%-of-horizon rule)
-    rating_floor: bool = True                # keep our rating just above the best rival in our zones
+    rating_floor: bool = False               # keep our rating just above the best rival in our zones; off: price
+                                             # 29-34 instead of ~43, margin per unit 5-10 instead of ~20 (6 Dec test)
     rf_delta: float = 0.15                   # target = best rival rating + this (capped at the max rating)
     rf_undercut: float = 0.08                # price this far below the zone average while under target
     rf_max_undercut: float = 0.15            # never further below the zone average than this

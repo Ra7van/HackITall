@@ -40,12 +40,12 @@ Două meciuri locale (tick de 1 s, runde de 5 s, ca pe serverul de probă), cât
 
 Cauza: cu `rating_floor`, prețul mediu scade la 29–34 față de 43, deci marja per unitate de la ~20 la 5–10. Volumul se dublează, dar profitul scade. Bugetul adaptiv cheltuie 84–88k la licitație față de 35–72k.
 
-Până la o validare în suită, pentru meciuri folosiți: `--config configs/safe_new.json`.
+**Decizie (6 dec):** `safe_new` e acum configurația implicită: `rating_floor`, `adaptive_budget` și `two_shot` sunt oprite, restul funcțiilor noi rămân pornite. `configs/safe_new.json` e gol (= implicit). Pentru a le testa din nou: `{"rating_floor": true, "adaptive_budget": true, "two_shot": true}`.
 
 Pornire meci (boți + evenimente brute + recorder REST pentru datele publice ale tuturor echipelor):
 
 ```powershell
-python tools\launch_multi.py --server http://HOST:8080 --keys-file keys_X.json --log-dir logs\joc --record-raw --recorder --assign "Team 1=configs/safe_new.json"
+python tools\launch_multi.py --server http://HOST:8080 --keys-file keys_X.json --log-dir logs\joc --record-raw --recorder --assign "Team 1=configs/safe_new.json" "Team 2=configs/safe_new.json"
 ```
 
 Panou live (doar citire): `python -u tools\watch.py --server http://HOST:8080 --keys-file keys_X.json --team "Team 1" --names logs\joc\names.json --events "logs\joc\Team_1_*.events.jsonl"`

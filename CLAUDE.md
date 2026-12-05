@@ -127,6 +127,7 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 4. Flip the default only after it wins, and update `spicebot/README.md` (config table) and `strategie/02_PLAN_IMPLEMENTARE.md` §16.
 
 ## Current status (5 Dec 2026, updated after the 40-outpost tests)
+- 6 Dec: of the adaptive auction/timing/pricing features (commit aed2078), the new clock sync, learned send lead, bargain bids, price hold and cash-limited opening stay ON; `rating_floor`, `adaptive_budget` and `two_shot` are OFF by default, because they lost in two local matches (rating_floor dropped the price from ~43 to 29-34; adaptive budget spent 84-88k at the auction). Details in `spicebot/README.md`.
 
 - Bot complete and validated locally: model predicts real sales exactly in 184/226 cases; estimates `dpc`/`k` correctly; plays consecutive games; zero errors in the final 2-second-tick check (our 4 bots averaged 633k vs 459k for the old config).
 - Final config: 55% budget on the first store, full-horizon stock-aware MPC, auto compute budget (~780 ms at 2 s ticks), rival reactivity 0.25, cross-game learning on, **auction counter-strategies on** (value arbitrage vs. the crowd, early-round patience, bid = expected best rival bid + 1, monopoly blocking, cash-poor rivals weighted lower): +23% vs. the previous config against 10 "sort and snipe" rivals (`auction_mode: "sorter"`, `configs/s*.json`) on a 40-outpost map. `mpc_refine` is off.

@@ -223,8 +223,9 @@ class Bot:
         price = int(price)
         if self.world.my_prices.get(sid) == price:
             return
-        r = self.rest.put(f"/stores/{sid}/pricing", {"productCategory": "PRODUCE", "qualityTier": "STANDARD",
-                                                    "price": price})
+        sup = next(iter(self.world.suppliers.values()), None)
+        cat, tier = (sup.product, sup.quality) if sup else ("PRODUCE", "STANDARD")
+        r = self.rest.put(f"/stores/{sid}/pricing", {"productCategory": cat, "qualityTier": tier, "price": price})
         if r.ok:
             self.world.my_prices[sid] = price
         else:

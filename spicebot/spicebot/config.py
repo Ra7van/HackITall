@@ -11,6 +11,7 @@ class BotConfig:
     assumed_playing_ticks: int = 500
     assumed_k: float = 3.0
     assumed_dpc: float = 1.5
+    assumed_contract_fraction: float = 0.1   # maxContractDurationFraction (manual default) to turn the probed limit into a game length
     freeze_price: int = 999_999           # price >= reservation => zero demand, rating frozen
 
     # ---- auction ----
@@ -18,7 +19,7 @@ class BotConfig:
     weak_rival_weight: float = 1.0           # weight of a rival store in share computations (1 = equal)
     pair_completion_prob: float = 0.45       # chance we also win the partner store of a zone
     reserve_boot_ticks: int = 10             # working capital kept per store: demand * cost * ticks
-    reserve_min_per_store: int = 6_000
+    reserve_min_frac: float = 0.06           # minimum working capital per store, as a share of the starting cash
     first_store_budget_share: float = 0.55   # share of free budget for the 1st of 2 needed stores
     great_store_bonus_share: float = 0.20    # extra share for a clearly superior store
     bid_aggressiveness: float = 0.85         # fraction of our cap we snipe with (if above high+inc)
@@ -38,6 +39,10 @@ class BotConfig:
     rival_prior_frac: float = 0.6            # assumed share of cash a rival bids before we have observed it
     denial_weight: float = 0.3               # value of blocking a rival's zone monopoly (customer-equivalents per pop)
     weak_cash_weight: float = 0.85           # weight of a cash-poor rival's store in zone shares (<1 = weaker competitor)
+    # valuation v2 (off = previous valuation)
+    valuation_v2: bool = False
+    share_exponent: float = 1.0              # zone share = (ours/total)**exp; <1 leans toward the whole zone (we win ratings)
+    shelf_cap_value: bool = False            # cap a store's value by what its shelf can sell per tick
     # 'sorter' mode: imitate a naive rival (rank by shelf + population, fixed share of cash, last-moment bid)
     auction_mode: str = "value"              # value | sorter
     sorter_shelf_w: float = 1.0
@@ -48,13 +53,13 @@ class BotConfig:
     sorter_offset_ms: float = 300.0
 
     # ---- contracts ----
-    supplier_premium: int = 1                # added to listed price on contested cheap suppliers
+    supplier_premium_frac: float = 0.04      # premium over the listed price on contested suppliers (min 1 unit)
     max_premium_over_next: int = 0           # never offer more than next supplier's listed + this
     opening_tranches: int = 3
     ladder_min_duration: int = 6
     demand_buffer: float = 0.08              # order this much above forecast demand
     stock_target_ticks: float = 0.6          # desired stock after shopping, in ticks of demand
-    min_cash_reserve: int = 2_000
+    min_cash_reserve_frac: float = 0.02      # cash kept free, as a share of the starting cash
     queued_patience_ticks: int = 1           # minimum ticks before cancelling a queued contract
     queued_wait_frac: float = 1.0            # patience = frac * penalty% * duration
     capacity_safety: float = 1.5             # only plan on free_capacity / this
@@ -80,7 +85,7 @@ class BotConfig:
     price_floor_markup: float = 1.12         # never below unit cost * this (unless dumping)
     price_ceiling_frac: float = 0.9          # never above reservation * this (unless freezing)
     price_change_min_gain: float = 0.01
-    endgame_ticks: int = 25                  # rating stops mattering this many ticks before the end
+    endgame_frac: float = 0.05               # last share of the game where rating no longer pays off (min 5 ticks)
     defend_freeze: bool = True
 
     # ---- ops ----

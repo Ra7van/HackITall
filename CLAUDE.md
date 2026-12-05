@@ -25,7 +25,7 @@ Competition facts (Sunday, from the organizers' chat; may still change):
 | `strategie/02_PLAN_IMPLEMENTARE.md` | Strategy, rival strategies and counters, tuning results (§16) (RO) |
 | `spicebot/` | **Our bot.** `README.md` there has run/test commands and the final config table |
 | `spicebot/spicebot/` | Bot package (see Architecture) |
-| `spicebot/tools/` | `verify.py` (**verification report**), `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `gen_map.py` (random maps like the organizers' generator, e.g. 40 outposts), `chaos.py` (fault injection: stream takeover, crash/restart) |
+| `spicebot/tools/` | `verify.py` (**verification report**), `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `gen_map.py` (random maps with deliberately varied shelf rules, price and population scales), `suite.py` (robustness suite across maps AND game settings), `chaos.py` (fault injection: stream takeover, crash/restart) |
 | `spicebot/configs/` | JSON overrides for `BotConfig` (tuning variants; `rivalmodel.json` is optional for Sunday) |
 | `spicebot/memory/` | Learned auction knowledge per server+team (persists across games/restarts) |
 | `spicebot/logs/`, `spicebot/tournament/` | Run logs (JSONL) and tournament results; large, not needed to sync |
@@ -89,6 +89,7 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 - **Never open the Player Console with our team key while the bot runs.** It takes over the bot's SSE stream (one stream per key). Use a spectator key.
 - **Never call `/admin/...` on the competition server** or use keys that are not ours (risk of DSQ).
 - **Never hardcode map data** (names, ids, populations, capacities, prices). Everything comes from `/game/state`, `/stores/{id}` and `/suppliers` at runtime; Sunday's maps differ from Default.
+- **No scale or settings assumptions either:** thresholds must be relative to values read or measured in the game (listed price, starting cash, game length, auction poll interval, observed ratings), never absolute numbers tuned on one map. Validate strategy changes with `tools/suite.py` (varied maps + varied game settings), not on a single map.
 - Respect `Retry-After` on 429. Keep request volume modest.
 - **Do not share secrets:** `scrimmage/admin_secret.txt`, `scrimmage/keys.json`, `scrimmage/cards/`, `spicebot/keys_local.json`. Guests get only their own card and `GHID_ECHIPE.md`.
 - The practice server must stay bound to the **Wi-Fi address only**; this laptop has a public IP on Ethernet. Use `scrimmage/start_server.ps1`, not `0.0.0.0`.

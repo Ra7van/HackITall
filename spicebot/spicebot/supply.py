@@ -57,16 +57,16 @@ class SupplyPlanner:
             self.max_duration = x
             self.p_lo, self.p_hi = self._p_range(x)
         else:
-            self.max_duration = max(2, int(self.cfg.assumed_playing_ticks * 0.1))
+            self.max_duration = max(2, int(self.cfg.assumed_playing_ticks * self.cfg.assumed_contract_fraction))
             self.p_lo, self.p_hi = self.cfg.assumed_playing_ticks, self.cfg.assumed_playing_ticks
         self.jlog("probe", max_duration=self.max_duration, p_lo=self.p_lo, p_hi=self.p_hi, msg=r.message[:120])
 
     def _p_range(self, x: int) -> tuple[int, int]:
-        assumed = self.cfg.assumed_playing_ticks
-        # default fraction 0.1 => P in [10x, 10x+9]; if x looks like the whole game, take it literally
-        lo, hi = 10 * x, 10 * x + 9
-        if x >= assumed * 0.6:          # fraction near 1.0 (contract can span the game)
-            lo, hi = x, x
+        # limit X = floor(P * f) with f = maxContractDurationFraction (manual default 0.1) => P in [X/f, (X+1)/f).
+        # No assumption about the game length itself; if the game outlives this, ensure_end_estimate() extends it.
+        f = max(1e-6, min(1.0, self.cfg.assumed_contract_fraction))
+        lo = int(round(x / f))
+        hi = max(lo, int(round((x + 1) / f)) - 1)
         return lo, hi
 
     def ensure_end_estimate(self) -> None:
@@ -76,6 +76,10 @@ class SupplyPlanner:
             self.p_lo = self.w.tick + 1
             self.p_hi = self.w.tick + step
             self.jlog("end_estimate_extended", p_hi=self.p_hi)
+
+    def min_cash(self) -> int:
+        b0 = int((self.w.auction_settings or {}).get("startingBalance", 0) or 0)
+        return int(self.cfg.min_cash_reserve_frac * b0)
 
     @property
     def horizon_end(self) -> int:
@@ -162,9 +166,10 @@ class SupplyPlanner:
                 continue
             offered = s.price
             contested = opening or s.free < 0.35 * s.capacity
-            if contested and self.cfg.supplier_premium > 0:
-                nxt = next((x.price for x in by_price[i + 1:] if x.price > s.price), s.price + self.cfg.supplier_premium)
-                offered = min(s.price + self.cfg.supplier_premium, nxt + self.cfg.max_premium_over_next)
+            premium = max(1, int(round(self.cfg.supplier_premium_frac * s.price))) if self.cfg.supplier_premium_frac > 0 else 0
+            if contested and premium > 0:
+                nxt = next((x.price for x in by_price[i + 1:] if x.price > s.price), s.price + premium)
+                offered = min(s.price + premium, nxt + self.cfg.max_premium_over_next)
                 offered = max(offered, s.price)
             out.append((s, part, offered))
             left -= part
@@ -174,7 +179,7 @@ class SupplyPlanner:
         if qty <= 0 or duration < 2:
             return False
         cost = qty * offered * duration
-        avail = self.w.balance - self.cfg.min_cash_reserve
+        avail = self.w.balance - self.min_cash()
         if cost > avail:
             # shorten first, then shrink quantity
             d2 = int(avail // max(1, qty * offered))
@@ -206,7 +211,7 @@ class SupplyPlanner:
         return False
 
     def duration_now(self) -> int:
-        x = self.max_duration or max(2, int(self.cfg.assumed_playing_ticks * 0.1))
+        x = self.max_duration or max(2, int(self.cfg.assumed_playing_ticks * self.cfg.assumed_contract_fraction))
         return max(0, min(x, self.horizon_end - self.w.tick))
 
     def order(self, store_id: int, qty: int, reason: str, opening: bool = False, duration: int | None = None,
@@ -244,8 +249,8 @@ class SupplyPlanner:
             demand = self.est.willing_for(sid, int(p * self.cfg.opening_price_factor), 1)
             totals[sid] = min(int(demand * (1 + self.cfg.demand_buffer)) + 1, shelf)
         # scale everything to the cash we have (keep a reserve), so both stores get supply
-        unit = (self.w.c_min or 1) + self.cfg.supplier_premium
-        avail = max(0, self.w.balance - self.cfg.min_cash_reserve)
+        unit = (self.w.c_min or 1) * (1 + self.cfg.supplier_premium_frac)
+        avail = max(0, self.w.balance - self.min_cash())
 
         def cost_of(ds: list[int]) -> float:
             return sum(totals.values()) * unit * sum(ds) / len(ds)
@@ -339,7 +344,7 @@ class SupplyPlanner:
             refund_ticks = max(0, c.duration - (t - (c.start_tick or t)))
             avoided = min(c.qty, excess) * c.offered * left
             penalty = pen * c.qty * c.offered * refund_ticks
-            rebuy = max(0, c.qty - excess) * c.offered * left * 0.06  # activation-lag overhead of a replacement
+            rebuy = max(0, c.qty - excess) * c.offered * left / max(2, self.duration_now() or 2)  # replacement's activation lag
             net = avoided - penalty - rebuy
             if net > best_net:
                 best, best_net = c, net

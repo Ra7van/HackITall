@@ -152,6 +152,8 @@ class AuctionEngine:
         return w
 
     def _value(self, ours: set[int], weights: dict[int, float]) -> float:
+        if self.cfg.valuation_v2:
+            return self._value_v2(ours, weights)
         total = 0.0
         for zid, z in self.w.zones.items():
             mine = [s for s in z.store_ids if s in ours]
@@ -168,6 +170,41 @@ class AuctionEngine:
                 rival_w = sum(weights.get(s, 0.0) for s in z.store_ids if s not in ours)
                 factor = self.cfg.competitive_margin_factor + (1 - self.cfg.competitive_margin_factor) * max(0.0, 1 - rival_w)
             total += z.pop * min(1.0, share) * factor
+        return total
+
+    def _value_v2(self, ours: set[int], weights: dict[int, float]) -> float:
+        """Customer-equivalents with (1) a share that leans toward the whole zone when we expect to win
+        the rating race (share = (ours/total weight) ** share_exponent) and (2) each store capped by what its
+        shelf can sell per tick (shelf / (demandPerCustomer x share of customers who buy at our price))."""
+        per_store = {sid: 0.0 for sid in ours}
+        beta = self.cfg.share_exponent
+        for zid, z in self.w.zones.items():
+            mine = [x for x in z.store_ids if x in ours]
+            if not mine:
+                continue
+            den = sum(weights.get(x, 0.0) for x in z.store_ids)
+            if den <= 0:
+                continue
+            share = min(1.0, (len(mine) / den) ** beta)
+            monopoly = all(x in ours or weights.get(x, 0.0) <= 1e-9 for x in z.store_ids)
+            if monopoly:
+                factor = 1.0
+            else:
+                rival_w = sum(weights.get(x, 0.0) for x in z.store_ids if x not in ours)
+                cmf = self.cfg.competitive_margin_factor
+                factor = cmf + (1 - cmf) * max(0.0, 1 - rival_w)
+            for x in mine:
+                per_store[x] += z.pop * share * factor / len(mine)
+        if not self.cfg.shelf_cap_value:
+            return sum(per_store.values())
+        R = self.est.reservation
+        u = self.w.c_min or 1
+        buy_frac = max(0.05, (R - u) / (2 * R)) if R > 0 else 0.35
+        total = 0.0
+        for x, cust in per_store.items():
+            shelf = self.w.stores[x].shelf or 0
+            cap = shelf / (self.est.dpc * buy_frac) if shelf > 0 else cust
+            total += min(cust, cap)
         return total
 
     def marginal_values(self, current_store: int | None) -> dict[int, float]:
@@ -215,10 +252,20 @@ class AuctionEngine:
 
     # ------------------------------------------------------------------ counter-strategy helpers
     def _consensus_score(self, sid: int) -> float:
-        """What a naive 'sort by shelf + population' bot thinks a store is worth."""
-        st = self.w.stores[sid]
-        pop = sum(self.w.zones[z].pop for z in st.zones if z in self.w.zones)
-        return self.cfg.sorter_shelf_w * (st.shelf or 0) + self.cfg.sorter_pop_w * pop
+        """What a naive 'sort by shelf + population' bot thinks a store is worth. Scale-free: the weighted
+        average of the store's percentile by shelf and by accessible population over all stores of the map."""
+        cache = getattr(self, "_consensus_cache", None)
+        if cache is None or cache[0] != len(self.w.stores):
+            ids = list(self.w.stores)
+            shelf = {k: float(self.w.stores[k].shelf or 0) for k in ids}
+            pop = {k: float(sum(self.w.zones[z].pop for z in self.w.stores[k].zones if z in self.w.zones)) for k in ids}
+            sv, pv = list(shelf.values()), list(pop.values())
+            ws, wp = self.cfg.sorter_shelf_w, self.cfg.sorter_pop_w
+            tot = (ws + wp) or 1.0
+            score = {k: (ws * self._percentile(shelf[k], sv) + wp * self._percentile(pop[k], pv)) / tot for k in ids}
+            cache = (len(self.w.stores), score)
+            self._consensus_cache = cache
+        return cache[1].get(sid, 0.5)
 
     @staticmethod
     def _percentile(value: float, pool: list[float]) -> float:
@@ -278,7 +325,8 @@ class AuctionEngine:
         if self.w.zones and self.w.stores:
             avg_cust = sum(z.pop for z in self.w.zones.values()) / max(1, len(self.w.stores))
             est_demand = avg_cust * self.est.dpc * max(0.0, 1 - p_star / R) * 1.3
-        per_store = max(self.cfg.reserve_min_per_store, int(est_demand * u * self.cfg.reserve_boot_ticks))
+        b0 = int(self.s.get("startingBalance", 0)) or self.w.balance or 0
+        per_store = max(int(self.cfg.reserve_min_frac * b0), int(est_demand * u * self.cfg.reserve_boot_ticks))
         return per_store * n_stores
 
     def decide(self, ev: dict) -> RoundPlan | None:
@@ -418,7 +466,8 @@ class AuctionEngine:
             # detect last-moment overbids (sniping culture)
             ends = float(ev.get("endsAtEpochMs") or 0)
             lc = self.last_change_recv.get(rid)
-            if lc and ends and (lc - self.server_offset()) > ends - 700:
+            late_window = max(700.0, 3.0 * float(self.s.get("pollIntervalMs", 250)))
+            if lc and ends and (lc - self.server_offset()) > ends - late_window:
                 self.mem.late_overbids += 1
                 self.cfg.bid_aggressiveness = min(1.0, self.cfg.bid_aggressiveness + 0.05)
             self.mem.closes.append({"round": rid, "store": ev.get("storeName"), "price": ev.get("currentHighBid"),

@@ -67,7 +67,8 @@ class PricingEngine:
                 self.jlog("price", store=sid, price=prices[sid], mode="freeze_nostock", avail=avail)
                 continue
             remaining = end - t
-            if remaining <= self.cfg.endgame_ticks:
+            endgame_ticks = max(5, int(self.cfg.endgame_frac * end))
+            if remaining <= endgame_ticks:
                 p, mode = self._endgame_price(sid, avail, u, R, remaining, ratings)
             else:
                 caps = None
@@ -85,7 +86,7 @@ class PricingEngine:
                     p = int(round(p * (0.94, 1.0, 1.06)[k]))
             # overflow guard: leftover after tomorrow's shopping + the delivery after it > shelf
             # => paid goods would be discarded; sell a bit more (bounded discount)
-            if p < self.cfg.freeze_price and remaining > self.cfg.endgame_ticks:
+            if p < self.cfg.freeze_price and remaining > endgame_ticks:
                 w_p = self.est.willing_for(sid, p, t + 1, ratings)
                 leftover = max(0, avail - w_p)
                 excess = leftover + in2 - shelf

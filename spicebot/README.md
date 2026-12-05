@@ -63,6 +63,30 @@ Testat în turneul `counter1`: 20 de echipe pe o hartă de 40 de outposturi, 6 m
 
 **Deschis:** cel mai bun sorter (S1, 645k) a ieșit peste contra-strategii (566k), la ~1,6 erori standard. Ipoteza: evaluarea noastră presupune clienți împărțiți egal în zonă și ignoră raftul, deși în joc câștigăm des ratingul și ajungem limitați de raft.
 
+## Fără presupuneri despre hartă sau setări
+
+Botul nu conține nume, ID-uri sau valori din vreo hartă; totul se citește din API. Toate pragurile sunt relative la mărimi citite sau măsurate în joc:
+
+| Ce | Din ce se derivă |
+|---|---|
+| prima la furnizor | procent din prețul listat |
+| rezervele de cash | procent din banii de start |
+| fereastra de final | procent din durata jocului |
+| durata jocului | limita de durată a contractelor (sondaj); se extinde dacă jocul continuă |
+| pragul ofertelor din ultima clipă | intervalul de poll al licitației |
+| limitele de rating | învățate din ratingurile observate |
+| produsul | citit de la furnizori |
+| „scorul mulțimii” la arbitraj | percentile, independente de scară |
+
+Rămân presupuse doar constantele ascunse ale ratingului (ținta de servire, recompensă, penalizare, sensibilitatea la preț), cu valorile din manual. Dacă diferă, deciziile de preț pierd din calitate, dar prognoza vânzărilor rămâne corectă.
+
+Suita de robustețe (`tools/suite.py`) rulează aceeași listă de boți pe hărți intenționat diferite:
+- regula raftului: aleator, după cerere împărțită, după zonă, după populație totală;
+- prețuri 8 / 22 / 60, populație 335 / 600, 3 sau 4 outposturi pe zonă;
+- setări de joc diferite: `k`, cerere per client, bani de start, fracția de durată a contractelor, scalele de rating.
+
+Hărțile se generează cu `tools/gen_map.py --shelf-mode ... --base-price ... --pop-per-player ...`.
+
 ## Verificare după orice meci
 
 ```powershell

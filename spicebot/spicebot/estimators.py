@@ -93,6 +93,11 @@ class Estimators:
             self.obs.append(SaleObs(tick, sid, [c for _, c in cz], float(price), sold, bound))
         self.my_sold[tick] = sold_map
         self.obs = self.obs[-400:]
+        # rating bounds are game settings: widen our model's bounds if the server shows ratings outside them
+        seen = list((self.w.rating_history.get(tick) or {}).values())
+        if seen:
+            self.p.rmax = max(self.p.rmax, max(seen))
+            self.p.rmin = min(self.p.rmin, min(seen))
         self._fit_demand()
         self._update_zone_avgs(tick, sold_map)
         self._update_rivals(tick)

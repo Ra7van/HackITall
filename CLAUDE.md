@@ -25,7 +25,7 @@ Competition facts (Sunday, from the organizers' chat; may still change):
 | `strategie/02_PLAN_IMPLEMENTARE.md` | Strategy, rival strategies and counters, tuning results (§16) (RO) |
 | `spicebot/` | **Our bot.** `README.md` there has run/test commands and the final config table |
 | `spicebot/spicebot/` | Bot package (see Architecture) |
-| `spicebot/tools/` | `match.py` (one local match), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots) |
+| `spicebot/tools/` | `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `gen_map.py` (random maps like the organizers' generator, e.g. 40 outposts), `chaos.py` (fault injection: stream takeover, crash/restart) |
 | `spicebot/configs/` | JSON overrides for `BotConfig` (tuning variants; `rivalmodel.json` is optional for Sunday) |
 | `spicebot/memory/` | Learned auction knowledge per server+team (persists across games/restarts) |
 | `spicebot/logs/`, `spicebot/tournament/` | Run logs (JSONL) and tournament results; large, not needed to sync |
@@ -124,9 +124,11 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 3. Expect **±10% noise** between variants from auction luck. Trust consistent multi-round trends and the efficiency metrics (stockouts, waste, cancellations), not one match.
 4. Flip the default only after it wins, and update `spicebot/README.md` (config table) and `strategie/02_PLAN_IMPLEMENTARE.md` §16.
 
-## Current status (5 Dec 2026)
+## Current status (5 Dec 2026, updated after the 40-outpost tests)
 
 - Bot complete and validated locally: model predicts real sales exactly in 184/226 cases; estimates `dpc`/`k` correctly; plays consecutive games; zero errors in the final 2-second-tick check (our 4 bots averaged 633k vs 459k for the old config).
 - Final config: 55% budget on the first store, full-horizon stock-aware MPC, auto compute budget (~780 ms at 2 s ticks), rival reactivity 0.25, cross-game learning on. `rival_bid_model` and `mpc_refine` are off.
-- Not yet tested: a 40-store map, forced disconnect mid-game, real network latency for the last-moment bid.
+- Tested on two generated **40-outpost maps with 20 teams** at 2 s ticks: our 10 bots took places 1–10. A stream takeover (second SSE stream with our key) was recovered within the same tick, and a bot killed mid-game and restarted resumed without re-buying the opening or resetting prices.
+- Fixed from those tests: shelf-bound stores were discarding paid stock, so overflow cancellation is now an economic decision (waste avoided vs 20% penalty), with waste down ~60%. Late auction bids went from 9% to 1% after raising the snipe margin to 260 ms; learning can only widen it.
+- Not yet tested: real network latency for the last-moment bid (measure on Sunday morning).
 - Docs language: Romanian for team documents; code and code comments in English.

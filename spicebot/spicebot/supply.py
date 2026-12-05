@@ -282,7 +282,7 @@ class SupplyPlanner:
             in2 = self.inflow(sid, t + 2)
             # overflow tracking
             excess1 = inv + in1 - shelf
-            if excess1 > self.cfg.overflow_cancel_frac * shelf:
+            if excess1 > max(self.cfg.overflow_cancel_min_units, self.cfg.overflow_cancel_frac * shelf):
                 self.overflow_streak[sid] = self.overflow_streak.get(sid, 0) + 1
             else:
                 self.overflow_streak[sid] = 0
@@ -327,13 +327,27 @@ class SupplyPlanner:
                 c.status = "CANCELLED"
 
     def _cancel_for_overflow(self, sid: int, excess: int) -> None:
-        act = [c for c in self.w.live_contracts(sid) if c.status == "ACTIVE" and c.end_tick > self.w.tick + 2]
-        act.sort(key=lambda c: (-c.offered, c.qty))
-        for c in act:
-            if c.qty <= excess * 1.2:
-                r = self.rest.delete(f"/contracts/{c.id}")
-                self.jlog("cancel_overflow", contract=c.id, store=sid, qty=c.qty, excess=excess, status=r.status)
-                if r.ok:
-                    c.status = "CANCELLED"
-                    self.overflow_streak[sid] = 0
-                return
+        """Cancel the contract whose cancellation saves the most: discarded units avoided over its
+        remaining life minus the cancellation penalty (and minus re-buying what was still needed)."""
+        t = self.w.tick
+        pen = self.est.p.cancel_penalty_pct / 100.0
+        best, best_net = None, 0.0
+        for c in self.w.live_contracts(sid):
+            if c.status != "ACTIVE" or c.end_tick <= t + 2:
+                continue
+            left = c.end_tick - t                                   # deliveries still to come
+            refund_ticks = max(0, c.duration - (t - (c.start_tick or t)))
+            avoided = min(c.qty, excess) * c.offered * left
+            penalty = pen * c.qty * c.offered * refund_ticks
+            rebuy = max(0, c.qty - excess) * c.offered * left * 0.06  # activation-lag overhead of a replacement
+            net = avoided - penalty - rebuy
+            if net > best_net:
+                best, best_net = c, net
+        if best is None:
+            return
+        r = self.rest.delete(f"/contracts/{best.id}")
+        self.jlog("cancel_overflow", contract=best.id, store=sid, qty=best.qty, excess=excess,
+                  saving=round(best_net), status=r.status)
+        if r.ok:
+            best.status = "CANCELLED"
+            self.overflow_streak[sid] = 0

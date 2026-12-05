@@ -66,7 +66,8 @@ class AuctionEngine:
         self.rival_fracs = {k: list(v)[-60:] for k, v in (m.get("rival_fracs") or {}).items()}
         if self.cfg.learn_across_games:
             if m.get("snipe_margin_ms"):
-                self.cfg.snipe_margin_ms = float(m["snipe_margin_ms"])
+                # learning only ever widens the margin; never go below the configured default
+                self.cfg.snipe_margin_ms = max(self.cfg.snipe_margin_ms, float(m["snipe_margin_ms"]))
             if m.get("bid_aggressiveness"):
                 self.cfg.bid_aggressiveness = float(m["bid_aggressiveness"])
         self.jlog("memory_loaded", path=path, teams=len(self.rival_fracs),

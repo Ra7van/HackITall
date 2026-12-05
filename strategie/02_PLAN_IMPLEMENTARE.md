@@ -370,9 +370,18 @@ Implementat în `../spicebot/` (vezi README-ul de acolo): toate modulele din §2
 
 Diferențele dintre variante (±10%) sunt de același ordin cu zgomotul dat de licitație. Decisive sunt mecanismele robuste: zero overflow, aprovizionare continuă, preț calculat pe tot orizontul. Reglajele fine contează mai puțin.
 
+Teste de robustețe (2 hărți generate de 40 de magazine, 20 de echipe, tick de 2 s):
+
+| Test | Rezultat |
+|---|---|
+| Al doilea stream cu cheia noastră (Player Console) | reconectare în același tick, 0 decizii ratate |
+| Bot oprit forțat și repornit în mijlocul jocului | reluare la tick-ul 85, prețuri păstrate, fără a doua deschidere |
+| Risipă la magazine limitate de raft | corectată prin anulare economică: −60% |
+| Oferte de licitație ajunse după termen | 9% → 1% (marjă 260 ms) |
+
 Rămase deschise:
 - modelul de rivali la licitație (`rival_bid_model`) e implementat, dar evaluat doar contra propriilor copii; se poate porni duminică după runda 1;
-- nu s-au testat încă o hartă de 40 de magazine și deconectarea forțată în mijlocul jocului.
+- latența reală a rețelei de concurs pentru oferta din ultima clipă (de măsurat duminică dimineață).
 
 Runbook-ul pentru duminică (§14) se completează cu:
 - șterge `spicebot/memory/` înainte de prima rundă;

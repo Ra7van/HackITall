@@ -68,6 +68,20 @@ python tools\tournament.py --name test --teams 12 --matches 6 --ticks 300 --tick
 
 Analiza unui log: `python tools\analyze.py "logs\...\*.jsonl"` (risipă, stockout, anulări, costuri).
 
+Hartă de 40 de outposturi (după regulile generatorului organizatorilor) și test cu defecte:
+
+```powershell
+python tools\gen_map.py --players 20 --seed 7 --out maps\map40.zip --upload http://127.0.0.1:8081
+```
+```powershell
+python tools\chaos.py --log-dir logs\big40 --intrude-team alpha --intrude-tick 40 --restart-team beta --kill-tick 80
+```
+```powershell
+python tools\match.py --map-id 2 --ticks 200 --tick-ms 2000 --round-s 3 --start-delay 6 --log-dir logs\big40 --players spice:alpha ext:beta spice:gamma coop:delta aggressive:epsilon
+```
+
+`chaos.py` deschide un al doilea stream cu cheia unei echipe (preluarea stream-ului) și oprește/repornește botul altei echipe în mijlocul jocului. Echipa repornită se dă la `match.py` ca `ext:<echipă>`. Pentru 20 de echipe locale, creează echipe în plus cu `/admin/teams/named-bulk` și pune cheile în `keys_local.json`.
+
 ## Rezultate verificate (server local, harta Default)
 
 - Modelul prezice vânzările reale exact în 184/226 de cazuri (eroare medie 0,19 unități).
@@ -75,3 +89,5 @@ Analiza unui log: `python tools\analyze.py "logs\...\*.jsonl"` (risipă, stockou
 - Sondajul de durată găsește `P` corect (± 9 tick-uri).
 - Același proces joacă jocuri consecutive fără restart.
 - 3 runde de tuning (16 meciuri): toate variantele noastre au terminat peste adversarii de test în fiecare meci. Diferențele dintre variante sunt de ±10%, cât zgomotul dat de norocul la licitație.
+- Două hărți generate de 40 de outposturi, 20 de echipe, tick de 2 s: cei 10 boți ai noștri pe locurile 1–10. Preluarea stream-ului a fost recuperată în același tick. Un bot oprit forțat la tick-ul 80 a reluat la tick-ul 85 fără să refacă deschiderea (`resume_midgame` în log).
+- Corecturi din aceste teste: anularea pentru raft plin e acum o decizie economică (risipă −60%); marja ofertei finale e 260 ms (oferte întârziate: 9% → 1%).

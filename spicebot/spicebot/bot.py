@@ -239,6 +239,20 @@ class Bot:
             if r.ok:
                 w.apply_game_state(r.data)
         w.refresh_suppliers(self.rest)
+        if w.tick >= 2:
+            # joined (or restarted) mid-game: an earlier run already did the opening. Keep the
+            # prices in force, learn the contract limit and let the normal per-tick plan continue.
+            mine = w.my_store_ids()
+            for sid in mine:
+                if not w.my_prices.get(sid):
+                    self._set_price(sid, self.cfg.freeze_price)   # never sell for free
+            if mine:
+                self.supply.probe_duration(mine[0])
+            self.supply.opened = True
+            self.jlog("resume_midgame", why=why, tick=w.tick, stores=mine, prices=dict(w.my_prices),
+                      balance=w.balance, max_duration=self.supply.max_duration)
+            log.info("resumed mid-game at tick %s (%s); stores=%s", w.tick, why, mine)
+            return
         for sid in w.my_store_ids():
             if w.my_prices.get(sid) != self.cfg.freeze_price:
                 self._set_price(sid, self.cfg.freeze_price)

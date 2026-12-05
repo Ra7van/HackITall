@@ -47,6 +47,8 @@ def main() -> None:
     ap.add_argument("--log-dir", default=os.path.join(ROOT, "logs"))
     ap.add_argument("--extra", default="{}", help="extra JSON fields for game/init")
     ap.add_argument("--json-out", default=None, help="append a JSON result line here")
+    ap.add_argument("--map-id", type=int, default=None, help="map id (default: Default map)")
+    ap.add_argument("--start-delay", type=float, default=4.0, help="seconds between launching bots and the auction")
     a = ap.parse_args()
 
     st, teams = admin(a.server, a.secret, "GET", "/admin/teams")
@@ -60,7 +62,7 @@ def main() -> None:
     st, cancel = admin(a.server, a.secret, "GET", "/admin/status")
     body = {"name": f"local-{int(time.time())}", "tickIntervalMs": a.tick_ms, "playingTicks": a.ticks,
             "auctionRoundDurationSeconds": a.round_s, "startingBalance": a.balance,
-            "participatingTeamIds": roster, "mapId": None}
+            "participatingTeamIds": roster, "mapId": a.map_id}
     body.update(json.loads(a.extra))
     st, res = admin(a.server, a.secret, "POST", "/admin/game/init", body)
     if st == 409 and "still active" in str(res):
@@ -97,7 +99,7 @@ def main() -> None:
             cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "archetype.py"), "--server", a.server,
                    "--api-key", key, "--mode", kind]
         procs.append(subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT))
-    time.sleep(4)
+    time.sleep(a.start_delay)
     st, res = admin(a.server, a.secret, "POST", f"/admin/game/{gid}/start-auction")
     print("start-auction", st, str(res)[:200])
     t0 = time.time()

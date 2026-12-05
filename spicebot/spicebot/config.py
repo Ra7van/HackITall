@@ -23,7 +23,7 @@ class BotConfig:
     great_store_bonus_share: float = 0.20    # extra share for a clearly superior store
     bid_aggressiveness: float = 0.85         # fraction of our cap we snipe with (if above high+inc)
     bid_increment: int = 1
-    snipe_margin_ms: float = 180.0           # safety margin before the deadline
+    snipe_margin_ms: float = 260.0           # safety margin before the deadline
     snipe_min_lead_ms: float = 60.0
     min_value_ratio_to_bid: float = 0.6      # ignore stores worse than this vs the alternative
     rival_bid_model: bool = False            # cap our bid at what each rival historically bids (share of its cash)
@@ -42,8 +42,9 @@ class BotConfig:
     queued_patience_ticks: int = 1           # minimum ticks before cancelling a queued contract
     queued_wait_frac: float = 1.0            # patience = frac * penalty% * duration
     capacity_safety: float = 1.5             # only plan on free_capacity / this
-    overflow_cancel_ticks: int = 3
-    overflow_cancel_frac: float = 0.10       # cancel only if the projected overflow exceeds this share of the shelf
+    overflow_cancel_ticks: int = 2
+    overflow_cancel_frac: float = 0.03       # consider cancelling once the projected overflow exceeds this share of the shelf
+    overflow_cancel_min_units: int = 5
     opening_spread_pct: float = 0.10         # opening tranches rotate over suppliers within +10% of the cheapest
 
     # ---- pricing ----

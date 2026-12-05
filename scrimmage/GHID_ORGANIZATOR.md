@@ -59,7 +59,7 @@ Opțiuni:
 
 - Oprește serverul cu Ctrl+C în fereastra lui. Datele sunt doar în memorie: dispar echipele și cheile.
 - Revocă permisiunea de firewall dacă nu mai vrei serverul accesibil.
-- Logurile boților noștri rămân în `logs\` pentru analiză (`python ..\spicebot\tools\analyze.py "logs\<data>\*.jsonl"`).
+- Logurile boților noștri rămân în `logs\`. Raport de verificare: `python ..\spicebot\tools\verify.py logs\<data>` (OK / ATENȚIE / PROBLEMĂ pentru fiecare bot).
 
 ## Ce am verificat
 

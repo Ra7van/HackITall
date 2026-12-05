@@ -26,10 +26,26 @@ class BotConfig:
     snipe_margin_ms: float = 260.0           # safety margin before the deadline
     snipe_min_lead_ms: float = 60.0
     min_value_ratio_to_bid: float = 0.6      # ignore stores worse than this vs the alternative
-    rival_bid_model: bool = False            # cap our bid at what each rival historically bids (share of its cash)
+    rival_bid_model: bool = True             # cap our bid at what each rival historically bids (share of its cash)
     rival_bid_safety: float = 1.15
     rival_model_min_samples: int = 3
     learn_across_games: bool = True          # reuse learned snipe margin / aggressiveness from earlier games
+    # counter-strategies vs. 'sort and snipe' rivals (on by default: +23% vs. the previous config in the
+    # 20-team tournament against sorter rivals)
+    arbitrage_strength: float = 0.8          # pay more where the crowd under-rates a store, less where it over-rates it
+    patience_bonus: float = 0.5              # extra value ratio required in early rounds (fades out by 60% of the auction)
+    smart_amount: bool = True                # bid expected best rival bid + 1 instead of a fixed share of our cap
+    rival_prior_frac: float = 0.6            # assumed share of cash a rival bids before we have observed it
+    denial_weight: float = 0.3               # value of blocking a rival's zone monopoly (customer-equivalents per pop)
+    weak_cash_weight: float = 0.85           # weight of a cash-poor rival's store in zone shares (<1 = weaker competitor)
+    # 'sorter' mode: imitate a naive rival (rank by shelf + population, fixed share of cash, last-moment bid)
+    auction_mode: str = "value"              # value | sorter
+    sorter_shelf_w: float = 1.0
+    sorter_pop_w: float = 1.0
+    sorter_top_mult: float = 2.0             # bid on the top need*mult stores by that ranking
+    sorter_frac_first: float = 0.5           # share of spendable cash for the 1st of 2 stores
+    sorter_frac_second: float = 0.9
+    sorter_offset_ms: float = 300.0
 
     # ---- contracts ----
     supplier_premium: int = 1                # added to listed price on contested cheap suppliers

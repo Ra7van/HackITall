@@ -20,7 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from tools.analyze import analyze  # noqa: E402
 
-TEAMS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu"]
+TEAMS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu",
+         "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon"]
 
 
 def main() -> None:
@@ -35,6 +36,7 @@ def main() -> None:
     ap.add_argument("--name", default=time.strftime("t%Y%m%d-%H%M%S"))
     ap.add_argument("--extra", default="{}")
     ap.add_argument("--teams", type=int, default=8, help="how many team slots to rotate over")
+    ap.add_argument("--clear-memory", action="store_true", help="delete spicebot/memory before each match")
     a = ap.parse_args()
     teams = TEAMS[:a.teams]
     variants = [v.split("=", 1) for v in a.variants]
@@ -51,6 +53,9 @@ def main() -> None:
             vmap[f"Team {team.capitalize()}"] = name
         for j, f in enumerate(a.fillers):
             players.append(f"{f}:{slots[len(variants) + j]}")
+        if a.clear_memory:
+            import shutil
+            shutil.rmtree(os.path.join(ROOT, "memory"), ignore_errors=True)
         log_dir = os.path.join(out_dir, f"m{m}")
         cmd = [sys.executable, os.path.join(ROOT, "tools", "match.py"), "--server", a.server, "--ticks", str(a.ticks),
                "--tick-ms", str(a.tick_ms), "--round-s", str(a.round_s), "--log-dir", log_dir,

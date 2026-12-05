@@ -39,9 +39,29 @@ python -u -m spicebot --server https://URL-PRIMIT --api-key CHEIA-NOASTRA --labe
 | `rival_reactivity` | 0.25 | reacția mare la rivali a pierdut în runda 1 |
 | `learn_across_games` | da | aceeași echipă, același bot în toate cele 3 runde |
 | `mpc_refine` | nu | netestat separat; varianta care îl includea a ieșit mai slab |
-| `rival_bid_model` | nu | în teste toți rivalii erau copii ale botului, deci n-a putut fi evaluat; se poate porni duminică după runda 1 |
+| `rival_bid_model` | da | parte din contra-strategii (mai jos) |
+| **contra-strategii licitație** | da | `arbitrage_strength` 0.8, `patience_bonus` 0.5, `smart_amount`, `denial_weight` 0.3, `weak_cash_weight` 0.85; **+23%** față de configurația anterioară, câștig în 5 din 6 meciuri |
 
-Pentru a porni modelul de rivali la licitație: `--config configs/rivalmodel.json`, cu `{"rival_bid_model": true}`.
+### Contra-strategii la licitație (contra echipelor care sortează și ofertează în ultima clipă)
+
+| Flag | Ce face |
+|---|---|
+| `arbitrage_strength` | plătim mai mult unde „mulțimea” (sortare după raft + populație) subevaluează outpostul față de valoarea noastră, mai puțin unde îl supraevaluează |
+| `patience_bonus` | în primele runde, când toți au bugetul întreg, ofertăm doar pe outposturi clar peste alternativă; pragul dispare după 60% din licitație |
+| `smart_amount` + `rival_bid_model` | oferim „cea mai probabilă ofertă a rivalului + 1”: banii lui × cât oferă de obicei (învățat în joc și din memorie), nu o parte fixă din plafonul nostru |
+| `denial_weight` | valoare în plus pentru ultimul outpost liber dintr-o zonă în care restul sunt ale unui singur rival (îi blocăm monopolul) |
+| `weak_cash_weight` | un rival rămas fără bani după licitație contează ca un concurent mai slab în zonă |
+
+Testat în turneul `counter1`: 20 de echipe pe o hartă de 40 de outposturi, 6 meciuri, contra a 10 boți „sorter”. Sorterul e botul nostru cu licitația înlocuită: sortează după raft + populație, oferă o parte fixă din bani, în ultima clipă (`auction_mode: "sorter"`, configurații `configs/s1..s10.json`).
+
+| Variantă | Față de configurația anterioară |
+|---|---|
+| toate contra-strategiile | **1,23** (±0,07) |
+| doar arbitraj + răbdare | 1,14 |
+| doar oferta „cât e nevoie” | 1,10 |
+| media sorterilor | 1,12 |
+
+**Deschis:** cel mai bun sorter (S1, 645k) a ieșit peste contra-strategii (566k), la ~1,6 erori standard. Ipoteza: evaluarea noastră presupune clienți împărțiți egal în zonă și ignoră raftul, deși în joc câștigăm des ratingul și ajungem limitați de raft.
 
 ## Verificare după orice meci
 

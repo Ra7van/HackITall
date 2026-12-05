@@ -379,8 +379,10 @@ Teste de robustețe (2 hărți generate de 40 de magazine, 20 de echipe, tick de
 | Risipă la magazine limitate de raft | corectată prin anulare economică: −60% |
 | Oferte de licitație ajunse după termen | 9% → 1% (marjă 260 ms) |
 
+Contra-strategii la licitație (turneu cu 20 de echipe pe o hartă de 40, contra a 10 boți care sortează după raft + populație și ofertează în ultima clipă): toate împreună dau **+23%** față de configurația anterioară (câștig în 5 din 6 meciuri) și sunt pornite implicit. Cel mai bun sorter simplu a ieșit totuși peste noi (645k vs 566k, ~1,6 erori standard), deci evaluarea outposturilor trebuie revizuită: împărțirea egală a clienților și ignorarea raftului.
+
 Rămase deschise:
-- modelul de rivali la licitație (`rival_bid_model`) e implementat, dar evaluat doar contra propriilor copii; se poate porni duminică după runda 1;
+- evaluarea outposturilor: populația totală a zonei (câștigăm des ratingul) și limita raftului;
 - latența reală a rețelei de concurs pentru oferta din ultima clipă (de măsurat duminică dimineață).
 
 Runbook-ul pentru duminică (§14) se completează cu:

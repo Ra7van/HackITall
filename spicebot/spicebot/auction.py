@@ -21,6 +21,7 @@ class RoundPlan:
     reason: str = ""
     thread: threading.Thread | None = None
     done: bool = False
+    margin_ms: float | None = None   # per-plan snipe margin (sorter mode); None = configured margin
 
 
 @dataclass
@@ -138,6 +139,8 @@ class AuctionEngine:
                 w[sid] = 1.0
             elif s.owner:
                 w[sid] = self.cfg.weak_rival_weight
+                if self.cfg.weak_cash_weight < 1.0 and self.balances.get(s.owner, 10**9) < self.reserve_needed(1):
+                    w[sid] = self.cfg.weak_cash_weight   # little cash left for supply => weaker competitor
             elif sid in closed_unsold:
                 w[sid] = 0.0
             elif sid == current_store:
@@ -193,8 +196,53 @@ class AuctionEngine:
                     syn = vij - vi - vj
                     if syn > 0:
                         bonus = max(bonus, self.cfg.pair_completion_prob * syn)
+            if self.cfg.denial_weight > 0:
+                bonus += self._denial_bonus(i, held)
             out[i] = vi + bonus
         return out
+
+    def _denial_bonus(self, sid: int, held: set[int]) -> float:
+        """Taking the last free store of a zone whose other stores all belong to ONE rival
+        prevents that rival's monopoly (clasamentul e relativ)."""
+        bonus = 0.0
+        cmf = self.cfg.competitive_margin_factor
+        for zid in self.w.stores[sid].zones:
+            others = [x for x in self.w.zones[zid].store_ids if x != sid]
+            owners = {self.w.stores[x].owner for x in others}
+            if others and len(owners) == 1 and None not in owners and self.w.team_name not in owners:
+                bonus += self.cfg.denial_weight * self.w.zones[zid].pop * (1 - cmf)
+        return bonus
+
+    # ------------------------------------------------------------------ counter-strategy helpers
+    def _consensus_score(self, sid: int) -> float:
+        """What a naive 'sort by shelf + population' bot thinks a store is worth."""
+        st = self.w.stores[sid]
+        pop = sum(self.w.zones[z].pop for z in st.zones if z in self.w.zones)
+        return self.cfg.sorter_shelf_w * (st.shelf or 0) + self.cfg.sorter_pop_w * pop
+
+    @staticmethod
+    def _percentile(value: float, pool: list[float]) -> float:
+        if not pool:
+            return 0.5
+        below = sum(1 for x in pool if x < value)
+        equal = sum(1 for x in pool if x == value)
+        return (below + 0.5 * equal) / len(pool)
+
+    def _predicted_rival_bid(self, must: bool) -> int:
+        """Highest bid we expect from an eligible rival: its cash x its usual bid share."""
+        me = self.w.team_name
+        cap_s = self.cap_stores()
+        best = 0
+        for team, bal in self.balances.items():
+            if team == me or len(self.w.stores_of(team)) >= cap_s:
+                continue
+            xs = self.rival_fracs.get(team) or []
+            if must or len(xs) < self.cfg.rival_model_min_samples:
+                frac = self.cfg.rival_prior_frac
+            else:
+                frac = sorted(xs)[min(len(xs) - 1, int(0.9 * len(xs)))]
+            best = max(best, int(bal * min(1.0, frac * self.cfg.rival_bid_safety)))
+        return best
 
     def _pending_store_ids(self, current_store: int | None) -> set[int]:
         closed = {self.w.store_by_name.get(ev.get("storeName")) for ev in self.w.closed_rounds.values()}
@@ -244,6 +292,8 @@ class AuctionEngine:
         need = self.cap_stores() - len(held)
         if need <= 0:
             return None
+        if self.cfg.auction_mode == "sorter":
+            return self._decide_sorter(ev, rid, sid, held, need)
         mv = self.marginal_values(sid)
         my_v = mv.get(sid, 0.0)
         others = sorted((v for k, v in mv.items() if k != sid), reverse=True)
@@ -269,10 +319,22 @@ class AuctionEngine:
             cash_cap = int(free)
         if my_v <= 0:
             return None
-        if not must and ratio < self.cfg.min_value_ratio_to_bid:
-            self.jlog("auction_skip", round=rid, store=sid, value=my_v, alt=alt, ratio=ratio)
+        # patience: early rounds (everyone still has full cash) demand a clearly better store
+        total_rounds = max(1, len(self.w.stores))
+        progress = len(self.w.closed_rounds) / total_rounds
+        threshold = self.cfg.min_value_ratio_to_bid + self.cfg.patience_bonus * max(0.0, 1.0 - progress / 0.6)
+        if not must and ratio < threshold:
+            self.jlog("auction_skip", round=rid, store=sid, value=my_v, alt=alt, ratio=ratio, threshold=threshold)
             return None
         cap = cash_cap if must else int(cash_cap * max(0.3, min(1.0, ratio)))
+        arb = 1.0
+        if self.cfg.arbitrage_strength > 0 and not must:
+            # value arbitrage: pay more where the crowd under-rates the store, less where it over-rates it
+            pool_ids = list(mv)
+            v_pct = self._percentile(my_v, [mv[k] for k in pool_ids])
+            c_pct = self._percentile(self._consensus_score(sid), [self._consensus_score(k) for k in pool_ids])
+            arb = max(0.6, min(1.4, 1.0 + self.cfg.arbitrage_strength * (v_pct - c_pct)))
+            cap = min(int(cap * arb), int(free) if free > 0 else cap)
         # never pay more than what any eligible rival can afford (+1)
         cap_s = self.cap_stores()
         rival_max = 0
@@ -290,10 +352,37 @@ class AuctionEngine:
         # with few competing buyers (low scarcity) bid lower; must-win rounds bid the full cap
         comp = 1.0 if must else min(1.0, 0.35 + scarcity)
         amount = max(min_bid, int(cap * self.cfg.bid_aggressiveness * comp))
+        pred = None
+        if self.cfg.smart_amount:
+            # bid what is needed to beat the expected best rival bid, not a fixed share of our cap
+            pred = self._predicted_rival_bid(must)
+            amount = max(min_bid, min(cap, pred + self.cfg.bid_increment))
         plan = RoundPlan(round_id=rid, store_id=sid, ends_at=float(ev["endsAtEpochMs"]), cap=cap, amount=amount,
                          reason=f"v={my_v:.0f} alt={alt:.0f} ratio={ratio:.2f} need={need} must={must} scar={scarcity:.2f}")
-        self.jlog("auction_plan", round=rid, store=sid, cap=cap, amount=amount, value=my_v, alt=alt,
+        self.jlog("auction_plan", round=rid, store=sid, cap=cap, amount=amount, value=my_v, alt=alt, arb=round(arb, 3),
+                  pred_rival=pred,
                   ratio=ratio, need=need, must=must, scarcity=scarcity, rival_max=rival_max, free=free)
+        return plan
+
+    def _decide_sorter(self, ev: dict, rid: int, sid: int, held: list[int], need: int) -> RoundPlan | None:
+        """Naive-but-common rival behaviour: rank the remaining stores by shelf + population, bid a fixed
+        share of cash on the top ones, at the last moment."""
+        cands = self._pending_store_ids(sid) | {sid}
+        ranked = sorted(cands, key=lambda k: -self._consensus_score(k))
+        rank = ranked.index(sid)
+        must = len(cands) - 1 < need
+        if not must and rank >= max(1, int(round(need * self.cfg.sorter_top_mult))):
+            return None
+        balance = self.w.balance or int(self.s.get("startingBalance", 0))
+        spendable = max(0, balance - int(0.5 * self.reserve_needed(len(held) + need)))
+        frac = self.cfg.sorter_frac_first if need >= 2 else self.cfg.sorter_frac_second
+        amount = min(balance, max(int(self.s.get("minBid", 1)), int(spendable * frac)))
+        if amount <= int(ev.get("currentHighBid") or 0):
+            return None
+        plan = RoundPlan(round_id=rid, store_id=sid, ends_at=float(ev["endsAtEpochMs"]), cap=amount, amount=amount,
+                         reason=f"sorter rank={rank}", margin_ms=self.cfg.sorter_offset_ms)
+        self.jlog("auction_plan", round=rid, store=sid, cap=amount, amount=amount, mode="sorter", rank=rank,
+                  need=need, must=must, free=spendable)
         return plan
 
     # ------------------------------------------------------------------ events
@@ -372,7 +461,8 @@ class AuctionEngine:
         try:
             off = self.server_offset()
             rtt = self.rest.rtt_quantile(0.95, 60.0)
-            send_local = plan.ends_at + off - rtt - self.cfg.snipe_margin_ms
+            margin = plan.margin_ms if plan.margin_ms is not None else self.cfg.snipe_margin_ms
+            send_local = plan.ends_at + off - rtt - margin
             self._sleep_until(send_local)
             for attempt in range(3):
                 if plan.done:

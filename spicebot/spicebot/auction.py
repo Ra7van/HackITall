@@ -1,0 +1,428 @@
+"""Auction: store valuation (with zone-completion synergy), budgeting and synchronized sniping."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+
+from .transport import RestClient
+
+log = logging.getLogger("auction")
+
+
+@dataclass
+class RoundPlan:
+    round_id: int
+    store_id: int
+    ends_at: float            # server epoch ms
+    cap: int                  # max we accept to pay
+    amount: int               # planned snipe amount
+    reason: str = ""
+    thread: threading.Thread | None = None
+    done: bool = False
+
+
+@dataclass
+class AuctionMemory:
+    clock_offsets: list[float] = field(default_factory=list)   # local_recv - server_start
+    closes: list[dict] = field(default_factory=list)
+    late_overbids: int = 0
+    rounds_seen: int = 0
+
+
+class AuctionEngine:
+    def __init__(self, world, est, cfg, rest: RestClient, logger) -> None:
+        self.w = world
+        self.est = est
+        self.cfg = cfg
+        self.rest = rest
+        self.jlog = logger
+        self.mem = AuctionMemory()
+        self.plans: dict[int, RoundPlan] = {}
+        self.round_state: dict[int, dict] = {}     # latest event per round (shared with snipe threads)
+        self.lock = threading.Lock()
+        self.last_bid_attempt = 0.0                # local epoch ms
+        self.won_rounds: set[int] = set()
+        self.balances: dict[str, int] = {}
+        self.participants: list[str] = []
+        self.last_change_recv: dict[int, float] = {}
+        self.memory_path: str | None = None
+        self.rival_fracs: dict[str, list[float]] = {}   # observed bid / balance per rival team (persisted)
+        self.round_balances: dict[int, dict[str, int]] = {}
+
+    # ------------------------------------------------------------------ persistent memory
+    def load_memory(self, path: str) -> None:
+        import json
+        import os
+        self.memory_path = path
+        if not os.path.exists(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            return
+        self.rival_fracs = {k: list(v)[-60:] for k, v in (m.get("rival_fracs") or {}).items()}
+        if self.cfg.learn_across_games:
+            if m.get("snipe_margin_ms"):
+                self.cfg.snipe_margin_ms = float(m["snipe_margin_ms"])
+            if m.get("bid_aggressiveness"):
+                self.cfg.bid_aggressiveness = float(m["bid_aggressiveness"])
+        self.jlog("memory_loaded", path=path, teams=len(self.rival_fracs),
+                  snipe_margin=self.cfg.snipe_margin_ms, aggr=self.cfg.bid_aggressiveness)
+
+    def save_memory(self) -> None:
+        import json
+        import os
+        if not self.memory_path:
+            return
+        os.makedirs(os.path.dirname(self.memory_path) or ".", exist_ok=True)
+        tmp = self.memory_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"rival_fracs": self.rival_fracs, "snipe_margin_ms": self.cfg.snipe_margin_ms,
+                       "bid_aggressiveness": self.cfg.bid_aggressiveness}, f)
+        os.replace(tmp, self.memory_path)
+
+    def _observe_bid(self, rid: int, leader: str | None, amount: int) -> None:
+        if not leader or leader == self.w.team_name or amount <= 0:
+            return
+        bal = self.round_balances.get(rid, {}).get(leader)
+        if not bal:
+            return
+        fr = min(1.0, amount / bal)
+        xs = self.rival_fracs.setdefault(leader, [])
+        xs.append(round(fr, 4))
+        del xs[:-60]
+
+    def rival_cap_estimate(self, team: str, balance: int) -> int:
+        xs = self.rival_fracs.get(team) or []
+        if not self.cfg.rival_bid_model or len(xs) < self.cfg.rival_model_min_samples:
+            return balance
+        q = sorted(xs)[min(len(xs) - 1, int(0.9 * len(xs)))]
+        return int(balance * min(1.0, q * self.cfg.rival_bid_safety))
+
+    # ------------------------------------------------------------------ settings
+    @property
+    def s(self) -> dict:
+        return self.w.auction_settings or {}
+
+    def cap_stores(self) -> int:
+        return int(self.s.get("maxStoresPerTeam", 2))
+
+    def round_ms(self) -> float:
+        return float(self.s.get("roundDurationSeconds", 10)) * 1000.0
+
+    def cooldown_ms(self) -> float:
+        return float(self.s.get("bidCooldownMs", 500))
+
+    def server_offset(self) -> float:
+        """local_ms - server_ms (includes one-way latency; the minimum sample is the best estimate)."""
+        xs = sorted(self.mem.clock_offsets[-30:])
+        if not xs:
+            return 0.0
+        return xs[max(0, int(len(xs) * 0.1) - 0)]
+
+    # ------------------------------------------------------------------ valuation
+    def _weights(self, hypo_ours: set[int], current_store: int | None) -> dict[int, float]:
+        me = self.w.team_name
+        pending = self._pending_store_ids(current_store)
+        slots = self._competing_slots()
+        p_owned = min(1.0, slots / max(1, len(pending))) if pending else 1.0
+        closed_unsold = {self.w.store_by_name.get(ev.get("storeName")) for ev in self.w.closed_rounds.values()
+                         if ev.get("winOutcome") in ("NO_BIDS", "NO_WINNER") or not ev.get("currentLeader")}
+        w: dict[int, float] = {}
+        for sid, s in self.w.stores.items():
+            if sid in hypo_ours or s.owner == me:
+                w[sid] = 1.0
+            elif s.owner:
+                w[sid] = self.cfg.weak_rival_weight
+            elif sid in closed_unsold:
+                w[sid] = 0.0
+            elif sid == current_store:
+                w[sid] = 1.0
+            elif sid in pending:
+                w[sid] = p_owned
+            else:
+                w[sid] = 0.0
+        return w
+
+    def _value(self, ours: set[int], weights: dict[int, float]) -> float:
+        total = 0.0
+        for zid, z in self.w.zones.items():
+            mine = [s for s in z.store_ids if s in ours]
+            if not mine:
+                continue
+            den = sum(weights.get(s, 0.0) for s in z.store_ids)
+            if den <= 0:
+                continue
+            share = len(mine) / den
+            monopoly = all(s in ours or weights.get(s, 0.0) <= 1e-9 for s in z.store_ids)
+            factor = 1.0 if monopoly else self.cfg.competitive_margin_factor
+            if not monopoly:
+                # partially contested: interpolate on the residual rival weight
+                rival_w = sum(weights.get(s, 0.0) for s in z.store_ids if s not in ours)
+                factor = self.cfg.competitive_margin_factor + (1 - self.cfg.competitive_margin_factor) * max(0.0, 1 - rival_w)
+            total += z.pop * min(1.0, share) * factor
+        return total
+
+    def marginal_values(self, current_store: int | None) -> dict[int, float]:
+        """Marginal value (customer-equivalents) of each candidate store given our holdings."""
+        me = self.w.team_name
+        held = {sid for sid, s in self.w.stores.items() if s.owner == me}
+        cap = self.cap_stores()
+        cands = self._pending_store_ids(current_store) | ({current_store} if current_store else set())
+        out: dict[int, float] = {}
+        base_w = self._weights(held, current_store)
+        base = self._value(held, base_w)
+        for i in cands:
+            wi = self._weights(held | {i}, current_store)
+            vi = self._value(held | {i}, wi) - base
+            bonus = 0.0
+            if len(held) + 1 < cap:
+                for j in cands:
+                    if j == i:
+                        continue
+                    if not (set(self.w.stores[i].zones) & set(self.w.stores[j].zones)):
+                        continue
+                    wij = self._weights(held | {i, j}, current_store)
+                    vij = self._value(held | {i, j}, wij) - base
+                    wj = self._weights(held | {j}, current_store)
+                    vj = self._value(held | {j}, wj) - base
+                    syn = vij - vi - vj
+                    if syn > 0:
+                        bonus = max(bonus, self.cfg.pair_completion_prob * syn)
+            out[i] = vi + bonus
+        return out
+
+    def _pending_store_ids(self, current_store: int | None) -> set[int]:
+        closed = {self.w.store_by_name.get(ev.get("storeName")) for ev in self.w.closed_rounds.values()}
+        return {sid for sid, s in self.w.stores.items()
+                if not s.owner and sid not in closed and sid != current_store}
+
+    def _competing_slots(self) -> int:
+        cap = self.cap_stores()
+        slots = 0
+        for team in self.participants or list(self.balances):
+            owned = len(self.w.stores_of(team))
+            if owned < cap and self.balances.get(team, 1) > 0:
+                slots += cap - owned
+        return slots
+
+    def refresh_balances(self) -> None:
+        r = self.rest.get("/leaderboard", timeout=2.0)
+        if r.ok and isinstance(r.data, list):
+            self.balances = {e["teamName"]: int(e.get("balance", 0)) for e in r.data
+                             if not e.get("classificationStatus") or e.get("classificationStatus") in (None, "", "NONE")}
+            self.participants = list(self.balances)
+            me = self.w.team_name
+            if me in self.balances:
+                self.w.balance = self.balances[me]
+
+    # ------------------------------------------------------------------ decisions
+    def reserve_needed(self, n_stores: int) -> int:
+        est_demand = 0.0
+        R = self.est.reservation
+        u = self.w.c_min or 1
+        p_star = (R + u) / 2
+        # average store customer count on this map
+        if self.w.zones and self.w.stores:
+            avg_cust = sum(z.pop for z in self.w.zones.values()) / max(1, len(self.w.stores))
+            est_demand = avg_cust * self.est.dpc * max(0.0, 1 - p_star / R) * 1.3
+        per_store = max(self.cfg.reserve_min_per_store, int(est_demand * u * self.cfg.reserve_boot_ticks))
+        return per_store * n_stores
+
+    def decide(self, ev: dict) -> RoundPlan | None:
+        rid = int(ev["roundId"])
+        sid = self.w.store_by_name.get(ev.get("storeName"))
+        me = self.w.team_name
+        if sid is None:
+            log.warning("unknown store in auction: %s", ev.get("storeName"))
+            return None
+        held = [x for x, s in self.w.stores.items() if s.owner == me]
+        need = self.cap_stores() - len(held)
+        if need <= 0:
+            return None
+        mv = self.marginal_values(sid)
+        my_v = mv.get(sid, 0.0)
+        others = sorted((v for k, v in mv.items() if k != sid), reverse=True)
+        pending_after = len(others)
+        slots = max(0, self._competing_slots() - need)          # rivals' slots
+        scarcity = slots / max(1, pending_after)
+        if others:
+            q = 1.0 - min(0.9, 0.5 * scarcity)
+            idx = min(len(others) - 1, max(0, int((1 - q) * len(others))))
+            alt = others[idx]
+        else:
+            alt = 0.0
+        must = pending_after < need or (pending_after <= need + 1 and scarcity >= 1.0)
+        ratio = my_v / alt if alt > 1e-9 else 10.0
+        balance = self.w.balance or int(self.s.get("startingBalance", 0))
+        free = balance - self.reserve_needed(len(held) + need)
+        if free <= 0:
+            free = max(0, balance - self.reserve_needed(len(held) + 1)) if must else 0
+        if need >= 2:
+            share = self.cfg.first_store_budget_share + self.cfg.great_store_bonus_share * max(0.0, min(1.0, ratio - 1.0))
+            cash_cap = int(free * min(0.85, share))
+        else:
+            cash_cap = int(free)
+        if my_v <= 0:
+            return None
+        if not must and ratio < self.cfg.min_value_ratio_to_bid:
+            self.jlog("auction_skip", round=rid, store=sid, value=my_v, alt=alt, ratio=ratio)
+            return None
+        cap = cash_cap if must else int(cash_cap * max(0.3, min(1.0, ratio)))
+        # never pay more than what any eligible rival can afford (+1)
+        cap_s = self.cap_stores()
+        rival_max = 0
+        for team, bal in self.balances.items():
+            if team == me:
+                continue
+            if len(self.w.stores_of(team)) < cap_s:
+                rival_max = max(rival_max, bal if must else self.rival_cap_estimate(team, bal))
+        cap = min(cap, rival_max + self.cfg.bid_increment)
+        min_bid = int(self.s.get("minBid", 1))
+        cap = max(cap, min_bid) if free > 0 or must else 0
+        cap = min(cap, balance)
+        if cap < min_bid:
+            return None
+        # with few competing buyers (low scarcity) bid lower; must-win rounds bid the full cap
+        comp = 1.0 if must else min(1.0, 0.35 + scarcity)
+        amount = max(min_bid, int(cap * self.cfg.bid_aggressiveness * comp))
+        plan = RoundPlan(round_id=rid, store_id=sid, ends_at=float(ev["endsAtEpochMs"]), cap=cap, amount=amount,
+                         reason=f"v={my_v:.0f} alt={alt:.0f} ratio={ratio:.2f} need={need} must={must} scar={scarcity:.2f}")
+        self.jlog("auction_plan", round=rid, store=sid, cap=cap, amount=amount, value=my_v, alt=alt,
+                  ratio=ratio, need=need, must=must, scarcity=scarcity, rival_max=rival_max, free=free)
+        return plan
+
+    # ------------------------------------------------------------------ events
+    def on_auction_event(self, ev: dict, recv_ms: float) -> None:
+        rid = int(ev["roundId"])
+        status = ev.get("status")
+        prev = self.round_state.get(rid)
+        with self.lock:
+            self.round_state[rid] = ev
+        if status == "OPEN":
+            self.w.open_rounds[rid] = ev
+            if prev is None:
+                self.mem.rounds_seen += 1
+                if not ev.get("currentLeader") and int(ev.get("currentHighBid") or 0) == 0:
+                    start = float(ev["endsAtEpochMs"]) - self.round_ms()
+                    off = recv_ms - start
+                    if -60_000 < off < 60_000:
+                        self.mem.clock_offsets.append(off)
+                self.refresh_balances()
+                self.round_balances[rid] = dict(self.balances)
+                self._observe_bid(rid, ev.get("currentLeader"), int(ev.get("currentHighBid") or 0))
+                plan = self.decide(ev)
+                if plan:
+                    self.plans[rid] = plan
+                    plan.thread = threading.Thread(target=self._snipe, args=(plan,), daemon=True, name=f"snipe-{rid}")
+                    plan.thread.start()
+            elif prev and prev.get("currentHighBid") != ev.get("currentHighBid"):
+                self.last_change_recv[rid] = recv_ms
+                self._observe_bid(rid, ev.get("currentLeader"), int(ev.get("currentHighBid") or 0))
+        elif status == "CLOSED":
+            self.w.open_rounds.pop(rid, None)
+            self.w.closed_rounds[rid] = ev
+            # detect last-moment overbids (sniping culture)
+            ends = float(ev.get("endsAtEpochMs") or 0)
+            lc = self.last_change_recv.get(rid)
+            if lc and ends and (lc - self.server_offset()) > ends - 700:
+                self.mem.late_overbids += 1
+                self.cfg.bid_aggressiveness = min(1.0, self.cfg.bid_aggressiveness + 0.05)
+            self.mem.closes.append({"round": rid, "store": ev.get("storeName"), "price": ev.get("currentHighBid"),
+                                    "winner": ev.get("currentLeader"), "outcome": ev.get("winOutcome")})
+            self._observe_bid(rid, ev.get("currentLeader"), int(ev.get("currentHighBid") or 0))
+            plan = self.plans.get(rid)
+            if plan:
+                plan.done = True
+            try:
+                self.save_memory()
+            except OSError as e:
+                log.warning("memory save failed: %s", e)
+            self.jlog("auction_closed", round=rid, store=ev.get("storeName"), price=ev.get("currentHighBid"),
+                      winner=ev.get("currentLeader"), outcome=ev.get("winOutcome"))
+
+    # ------------------------------------------------------------------ sniping
+    def _sleep_until(self, local_ms: float) -> None:
+        while True:
+            now = time.time() * 1000.0
+            d = local_ms - now
+            if d <= 0:
+                return
+            if d > 30:
+                time.sleep((d - 20) / 1000.0)
+            else:
+                time.sleep(0.001)
+
+    def _attempt(self, plan: RoundPlan, amount: int):
+        cd = self.cooldown_ms()
+        now = time.time() * 1000.0
+        if now - self.last_bid_attempt < cd:
+            self._sleep_until(self.last_bid_attempt + cd + 2)
+        self.last_bid_attempt = time.time() * 1000.0
+        r = self.rest.bid(plan.round_id, amount, timeout=1.5)
+        self.jlog("bid", round=plan.round_id, amount=amount, status=r.status, code=r.error_code, msg=r.message[:160],
+                  rtt=round(r.rtt_ms, 1))
+        return r
+
+    def _snipe(self, plan: RoundPlan) -> None:
+        try:
+            off = self.server_offset()
+            rtt = self.rest.rtt_quantile(0.95, 60.0)
+            send_local = plan.ends_at + off - rtt - self.cfg.snipe_margin_ms
+            self._sleep_until(send_local)
+            for attempt in range(3):
+                if plan.done:
+                    return
+                with self.lock:
+                    st = self.round_state.get(plan.round_id, {})
+                if st.get("status") == "CLOSED":
+                    return
+                if st.get("currentLeader") == self.w.team_name:
+                    return
+                high = int(st.get("currentHighBid") or 0)
+                amount = max(plan.amount, high + self.cfg.bid_increment)
+                if amount > plan.cap:
+                    self.jlog("bid_skip_over_cap", round=plan.round_id, high=high, cap=plan.cap)
+                    return
+                r = self._attempt(plan, amount)
+                if r.ok:
+                    return
+                code = r.error_code or ""
+                server_now = time.time() * 1000.0 - off
+                left = plan.ends_at - server_now
+                if code == "BID_TOO_LOW":
+                    # parse the new high from the message
+                    import re
+                    m = re.search(r"high bid of (\d+)", r.message)
+                    if m:
+                        with self.lock:
+                            st2 = dict(self.round_state.get(plan.round_id, {}))
+                            st2["currentHighBid"] = int(m.group(1))
+                            st2["currentLeader"] = st2.get("currentLeader") or "?"
+                            self.round_state[plan.round_id] = st2
+                    if left < self.cooldown_ms() + rtt + self.cfg.snipe_min_lead_ms:
+                        return
+                    plan.amount = plan.cap
+                    continue
+                if code == "BID_RATE_LIMITED":
+                    wait = r.retry_after_ms or self.cooldown_ms()
+                    if left < wait + rtt + self.cfg.snipe_min_lead_ms:
+                        return
+                    self.last_bid_attempt = time.time() * 1000.0 + wait - self.cooldown_ms()
+                    continue
+                if code == "ROUND_EXPIRED":
+                    self.cfg.snipe_margin_ms = min(600.0, self.cfg.snipe_margin_ms + 60.0)
+                    return
+                if code == "INSUFFICIENT_FUNDS":
+                    self.refresh_balances()
+                    plan.cap = min(plan.cap, self.w.balance)
+                    plan.amount = min(plan.amount, plan.cap)
+                    if plan.amount <= high:
+                        return
+                    continue
+                return
+        except Exception as e:  # noqa: BLE001
+            log.exception("snipe failed: %s", e)

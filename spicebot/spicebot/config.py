@@ -1,0 +1,85 @@
+"""All tunable knobs in one place. Override from a JSON file with --config."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, asdict, fields
+
+
+@dataclass
+class BotConfig:
+    # ---- general assumptions (only used until estimated) ----
+    assumed_playing_ticks: int = 500
+    assumed_k: float = 3.0
+    assumed_dpc: float = 1.5
+    freeze_price: int = 999_999           # price >= reservation => zero demand, rating frozen
+
+    # ---- auction ----
+    competitive_margin_factor: float = 0.6   # margin in a contested zone relative to a monopoly zone
+    weak_rival_weight: float = 1.0           # weight of a rival store in share computations (1 = equal)
+    pair_completion_prob: float = 0.45       # chance we also win the partner store of a zone
+    reserve_boot_ticks: int = 10             # working capital kept per store: demand * cost * ticks
+    reserve_min_per_store: int = 6_000
+    first_store_budget_share: float = 0.55   # share of free budget for the 1st of 2 needed stores
+    great_store_bonus_share: float = 0.20    # extra share for a clearly superior store
+    bid_aggressiveness: float = 0.85         # fraction of our cap we snipe with (if above high+inc)
+    bid_increment: int = 1
+    snipe_margin_ms: float = 180.0           # safety margin before the deadline
+    snipe_min_lead_ms: float = 60.0
+    min_value_ratio_to_bid: float = 0.6      # ignore stores worse than this vs the alternative
+    rival_bid_model: bool = False            # cap our bid at what each rival historically bids (share of its cash)
+    rival_bid_safety: float = 1.15
+    rival_model_min_samples: int = 3
+    learn_across_games: bool = True          # reuse learned snipe margin / aggressiveness from earlier games
+
+    # ---- contracts ----
+    supplier_premium: int = 1                # added to listed price on contested cheap suppliers
+    max_premium_over_next: int = 0           # never offer more than next supplier's listed + this
+    opening_tranches: int = 3
+    ladder_min_duration: int = 6
+    demand_buffer: float = 0.08              # order this much above forecast demand
+    stock_target_ticks: float = 0.6          # desired stock after shopping, in ticks of demand
+    min_cash_reserve: int = 2_000
+    queued_patience_ticks: int = 1           # minimum ticks before cancelling a queued contract
+    queued_wait_frac: float = 1.0            # patience = frac * penalty% * duration
+    capacity_safety: float = 1.5             # only plan on free_capacity / this
+    overflow_cancel_ticks: int = 3
+    overflow_cancel_frac: float = 0.10       # cancel only if the projected overflow exceeds this share of the shelf
+    opening_spread_pct: float = 0.10         # opening tranches rotate over suppliers within +10% of the cheapest
+
+    # ---- pricing ----
+    mpc_horizon: int = 60
+    mpc_full_horizon: bool = True            # simulate to the end of the game (better, slower)
+    mpc_horizon_max: int = 400
+    mpc_horizon_start: int = 150             # first decisions start shorter; the horizon then adapts
+    opening_price_factor: float = 0.9        # size the opening supply for a price this much below the static optimum
+    mpc_time_budget_ms: float = 700.0        # per decision round; the horizon shrinks if exceeded
+    mpc_grid: int = 16
+    mpc_stock_aware: bool = True             # MPC knows next ticks' real stock (avoids stockouts)
+    mpc_refine: bool = False                 # coarse grid, then refine around the best price
+    mpc_budget_auto: bool = True             # time budget from measured tick interval and RTT
+    mpc_budget_frac: float = 0.4             # share of the tick available for the price computation
+    mpc_terminal_weight: float = 1.0
+    rival_reactivity: float = 0.25           # weight of the "rivals react" scenario
+    price_floor_markup: float = 1.12         # never below unit cost * this (unless dumping)
+    price_ceiling_frac: float = 0.9          # never above reservation * this (unless freezing)
+    price_change_min_gain: float = 0.01
+    endgame_ticks: int = 25                  # rating stops mattering this many ticks before the end
+    defend_freeze: bool = True
+
+    # ---- ops ----
+    decision_timeout_ms: int = 350
+
+    @classmethod
+    def load(cls, path: str | None) -> "BotConfig":
+        cfg = cls()
+        if path:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+            names = {f.name for f in fields(cls)}
+            for k, v in raw.items():
+                if k in names:
+                    setattr(cfg, k, v)
+        return cfg
+
+    def to_dict(self) -> dict:
+        return asdict(self)

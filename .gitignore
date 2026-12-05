@@ -1,0 +1,31 @@
+# --- secrets: never commit ---
+scrimmage/admin_secret.txt
+scrimmage/keys.json
+scrimmage/cards/
+scrimmage/server_url.txt
+spicebot/keys_local.json
+*.secret
+.env
+
+# --- official game repo: everyone clones it separately (see CLAUDE.md) ---
+SpiceRush/
+
+# --- runtime output ---
+spicebot/logs/
+spicebot/tournament/
+spicebot/memory/
+spicebot/tournament_*.out
+scrimmage/logs/
+*.log
+*.out
+*.jsonl
+
+# --- python / editors / os ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

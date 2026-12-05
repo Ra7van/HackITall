@@ -134,7 +134,8 @@ class World:
                 if p and p.get("price") is not None and s.owner == self.team_name:
                     self.my_prices.setdefault(sid, int(p["price"]))
         zones = gs.get("zones") or []
-        if zones:
+        has_ids = any("storeIds" in z for z in zones)
+        if zones and has_ids:
             for s in self.stores.values():
                 s.zones = []
             for z in zones:
@@ -145,6 +146,48 @@ class World:
                 for sid in zi.store_ids:
                     if sid in self.stores:
                         self.stores[sid].zones.append(zid)
+        elif zones:
+            # older servers do not list the stores of a zone: keep what we learned (auction events,
+            # zone-stats, cached map) and only refresh names/populations
+            for z in zones:
+                zid = int(z["id"])
+                old = self.zones.get(zid)
+                self.zones[zid] = ZoneInfo(id=zid, name=z["name"], pop=int(z["population"]),
+                                           store_ids=list(old.store_ids) if old else [])
+
+    # ------------------------------------------------------------------ zone membership fallbacks
+    def learn_store_zones(self, sid: int, zone_names: list[str]) -> None:
+        """Membership from an auction event (it lists the zones of the store being auctioned)."""
+        by_name = {z.name: zid for zid, z in self.zones.items()}
+        for zn in zone_names or []:
+            zid = by_name.get(zn)
+            if zid is None or sid not in self.stores:
+                continue
+            if sid not in self.zones[zid].store_ids:
+                self.zones[zid].store_ids.append(sid)
+            if zid not in self.stores[sid].zones:
+                self.stores[sid].zones.append(zid)
+
+    def membership_coverage(self) -> float:
+        if not self.stores:
+            return 0.0
+        return sum(1 for s in self.stores.values() if s.zones) / len(self.stores)
+
+    def membership_snapshot(self) -> dict:
+        return {z.name: sorted(self.stores[s].name for s in z.store_ids if s in self.stores)
+                for z in self.zones.values()}
+
+    def apply_membership(self, snap: dict) -> int:
+        """Apply a cached {zone name: [store names]} map (same map in an earlier game)."""
+        n = 0
+        for zid, z in self.zones.items():
+            for sname in snap.get(z.name, []):
+                sid = self.store_by_name.get(sname)
+                if sid is not None:
+                    before = len(z.store_ids)
+                    self.learn_store_zones(sid, [z.name])
+                    n += len(z.store_ids) - before
+        return n
 
     def refresh_suppliers(self, rest: RestClient) -> None:
         r = rest.get("/suppliers")

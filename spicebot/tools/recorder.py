@@ -277,7 +277,8 @@ class Recorder:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Record every game on a server, one folder per game.")
     ap.add_argument("--server", required=True)
-    ap.add_argument("--api-key", help="our team key (REST only; the bot keeps the stream)")
+    ap.add_argument("--api-key", default=os.environ.get("SPICE_API_KEY"),
+                    help="our team key (REST only; the bot keeps the stream); default: $SPICE_API_KEY")
     ap.add_argument("--spectator-key", help="spectator key, if the host gave us one")
     ap.add_argument("--out", default=os.path.join(REPO, "recordings"))
     ap.add_argument("--bot-logs", default=os.path.join(ROOT, "logs"))

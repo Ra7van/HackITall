@@ -84,6 +84,41 @@ class Bot:
         safe = "".join(c if c.isalnum() else "_" for c in team)
         return os.path.join(self.memory_dir, f"{host}__{safe}.json")
 
+    def _membership_path(self) -> str:
+        from urllib.parse import urlparse
+        host = urlparse(self.server).netloc.replace(":", "_") or "server"
+        return os.path.join(self.memory_dir, f"{host}__zones.json")
+
+    def _save_membership(self) -> None:
+        """Cache the full zone -> stores map (seen in zone-stats) per map, for servers without storeIds."""
+        if self.world.membership_coverage() < 0.999:
+            return
+        key = f"{self.world.map_id}:{len(self.world.stores)}"
+        path = self._membership_path()
+        try:
+            data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+            if data.get(key) != self.world.membership_snapshot():
+                data[key] = self.world.membership_snapshot()
+                os.makedirs(self.memory_dir, exist_ok=True)
+                json.dump(data, open(path, "w", encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            log.warning("membership cache save failed: %s", e)
+
+    def _load_membership(self) -> None:
+        if self.world.membership_coverage() >= 0.999:
+            return
+        path = self._membership_path()
+        key = f"{self.world.map_id}:{len(self.world.stores)}"
+        try:
+            data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+        except (OSError, ValueError):
+            data = {}
+        if key in data:
+            n = self.world.apply_membership(data[key])
+            self.jlog("membership_cache", key=key, links=n, coverage=round(self.world.membership_coverage(), 3))
+        else:
+            self.jlog("membership_unknown", key=key, coverage=round(self.world.membership_coverage(), 3))
+
     def identify(self) -> None:
         while not self.stop_flag.is_set():
             r = self.rest.get("/teams/me")
@@ -101,6 +136,7 @@ class Bot:
     def run(self) -> None:
         self.identify()
         self.world.load_world(self.rest)
+        self._load_membership()
         self.game_key = (self.world.game_name, self.world.map_id)
         self.jlog("world", phase=self.world.phase, stores=len(self.world.stores), zones=len(self.world.zones),
                   suppliers=len(self.world.suppliers), W=self.world.avg_wholesale, c_min=self.world.c_min,
@@ -179,6 +215,7 @@ class Bot:
             return
         if name == "zone-stats":
             w.on_zone_stats(data, w.tick)
+            self._save_membership()
             return
         if name == "market":
             w.on_market(data, w.tick)
@@ -224,6 +261,7 @@ class Bot:
             self._new_game()
             self.identify()
             self.world.load_world(self.rest)
+            self._load_membership()
             self.game_key = key
             return
         self.game_key = key

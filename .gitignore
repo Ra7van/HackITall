@@ -30,6 +30,7 @@ venv/
 Thumbs.db
 desktop.ini
 spicebot/maps/
+spicebot/keys_*.json
 
 # --- match recordings (tools/recorder.py) ---
 recordings/

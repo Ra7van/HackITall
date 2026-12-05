@@ -159,7 +159,7 @@ class AuctionEngine:
             mine = [s for s in z.store_ids if s in ours]
             if not mine:
                 continue
-            den = sum(weights.get(s, 0.0) for s in z.store_ids)
+            den = sum(weights.get(s, 0.0) for s in z.store_ids) + self._hidden_weight(zid)
             if den <= 0:
                 continue
             share = len(mine) / den
@@ -182,7 +182,7 @@ class AuctionEngine:
             mine = [x for x in z.store_ids if x in ours]
             if not mine:
                 continue
-            den = sum(weights.get(x, 0.0) for x in z.store_ids)
+            den = sum(weights.get(x, 0.0) for x in z.store_ids) + self._hidden_weight(zid)
             if den <= 0:
                 continue
             share = min(1.0, (len(mine) / den) ** beta)
@@ -206,6 +206,17 @@ class AuctionEngine:
             cap = shelf / (self.est.dpc * buy_frac) if shelf > 0 else cust
             total += min(cust, cap)
         return total
+
+    def _hidden_weight(self, zid: int) -> float:
+        """If some stores' zones are still unknown (older server API, first game on a map), assume each
+        zone has the average number of members and count the missing ones as likely competitors."""
+        cov = self.w.membership_coverage()
+        if cov >= 0.999 or not self.w.zones:
+            return 0.0
+        known = [s for s in self.w.stores.values() if s.zones]
+        per_store = (sum(len(s.zones) for s in known) / len(known)) if known else 1.2
+        expected = len(self.w.stores) * per_store / len(self.w.zones)
+        return max(0.0, expected - len(self.w.zones[zid].store_ids))
 
     def marginal_values(self, current_store: int | None) -> dict[int, float]:
         """Marginal value (customer-equivalents) of each candidate store given our holdings."""
@@ -377,7 +388,11 @@ class AuctionEngine:
         else:
             cash_cap = int(free)
         if my_v <= 0:
-            return None
+            if self.w.membership_coverage() < 0.999 or not self.w.stores[sid].zones:
+                my_v = max(1e-6, alt) if alt > 0 else 1.0     # unknown store: treat as average, do not skip
+                ratio = 1.0
+            else:
+                return None
         # patience: early rounds (everyone still has full cash) demand a clearly better store
         total_rounds = max(1, len(self.w.stores))
         progress = len(self.w.closed_rounds) / total_rounds
@@ -449,6 +464,9 @@ class AuctionEngine:
         rid = int(ev["roundId"])
         status = ev.get("status")
         prev = self.round_state.get(rid)
+        sid_ev = self.w.store_by_name.get(ev.get("storeName"))
+        if sid_ev is not None and ev.get("zoneNames"):
+            self.w.learn_store_zones(sid_ev, ev.get("zoneNames"))
         with self.lock:
             self.round_state[rid] = ev
         if status == "OPEN":

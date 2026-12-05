@@ -7,7 +7,15 @@ Boturile noastre sunt **Razvan_Nord, _Sud, _Est, _Vest, _Centru și _Delta** (Te
 
 În jocul 1, boturile noastre (Team B) n-au licitat deloc din cauza bug-ului cu `zones[].storeIds`. Colegul l-a reparat în `4847a8f`.
 
-> **Atenție la interpretare:** am rulat 6 copii ale aceluiași bot. Ele s-au licitat și între ele (de exemplu runda 23 din jocul 2: Delta 20 312 contra Nord 35 750) și au împărțit aceleași zone. Duminică vom avea un singur bot, deci o parte din prețurile plătite aici sunt umflate artificial.
+> **Actualizare după logurile botului:** am analizat și logurile proprii ale boturilor (`logs/trial2`). Ele corectează mai multe afirmații de mai jos; vezi **secțiunea 6**, care are prioritate acolo unde contrazice restul.
+> Cele 6 boturi **n-au fost aceeași versiune**:
+> - Nord și Sud: `main`;
+> - Est: CURQ;
+> - Vest: V2A;
+> - Centru: CUR (versiunea veche);
+> - Delta: „licitație răbdătoare”.
+>
+> **Atenție la interpretare:** am rulat 6 boturi ale noastre în același joc. Ele s-au licitat și între ele (de exemplu runda 23 din jocul 2: Delta 20 312 contra Nord 35 750) și au împărțit aceleași zone. Duminică vom avea un singur bot, deci o parte din prețurile plătite aici sunt umflate artificial.
 >
 > Câteva boturi ale altora au fost stricate și nu intră în comparații: Team A 3 și A 4 (rating 0,5, preț 20) și ph0en1x 4 (Team B 4 în jocurile 2–3, cu 850 de tick-uri fără stoc).
 
@@ -255,3 +263,85 @@ La outposturile noastre cu 2 zone e și mai rău. Brasswork, Falcon, Stillwater 
 6. **O ofertă mai ieftină când rivalii care mai pot cumpăra sunt puțini sau săraci**, ca să nu mai plătim ~25 000 în plus pe outpost.
 
 Fiecare schimbare intră în spatele unui flag din `BotConfig` și se validează cu `tools/suite.py` pe hărți variate, conform regulilor din `CLAUDE.md`.
+
+---
+
+## 6. Ce arată logurile botului (`logs/trial2`, Team C 1–6)
+
+Aceste date vin din logurile boturilor noastre: deciziile de licitație, fiecare încercare de ofertă cu răspunsul serverului, deciziile de preț și stream-ul brut. Ele **corectează** câteva concluzii de mai sus.
+
+### 6.1 De ce ajung ofertele cu ~1 s prea devreme: ceasul laptopului, nu ping-ul
+
+- **Rețeaua era foarte bună:** RTT 22–64 ms la fiecare ofertă.
+- **Toate cele 6 boturi trimiteau oferta în aceeași milisecundă**, la ~1,3 s înainte de final după ceasul local. Pe server, ofertele au ajuns între 313 și 1 300 ms înainte de final.
+- **Cauza e ceasul laptopului.** Am comparat momentul în care am primit fiecare deschidere de rundă cu ora de start înregistrată de server:
+  - Diferența arată ca un fierăstrău: −2, −154, −386, −608, −808, −986 ms, apoi revine la 0. Ciclul se repetă la ~25–30 s.
+  - Am primit evenimente „înainte” ca serverul să le trimită, ceea ce e imposibil fără un ceas decalat.
+  - Laptopul gazdei, măsurat în același fel, avea o diferență constantă de 2–8 ms. Deci problema e la ceasul laptopului nostru (Windows), care o ia înainte cu ~4% și apoi e corectat brusc.
+- **De ce contează:** `server_offset()` estimează diferența dintre ceasul nostru și al serverului. Ia valoarea de la percentila 10 din ultimele 30 de măsurători, adică practic **cea mai negativă**, ~−1 000 ms. Așa trimitem oferta cu până la ~1 s prea devreme.
+- **Remediu (în cod, nu în configurare):**
+  - ancorăm termenul limită la deschiderea rundei curente;
+  - măsurăm timpul cu `time.monotonic()`, care nu sare la corecțiile de ceas;
+  - nu mai luăm minimul pe 30 de runde.
+
+  Duminică nu știm pe ce laptop rulăm, deci trebuie făcut oricum.
+
+### 6.2 La început am încercat să licităm, dar n-am avut destui bani
+
+**Corectez secțiunea 2.1:** acolo am scris că în rundele 1–16 boturile n-au trimis nicio ofertă. De fapt au trimis, dar serverul înregistrează doar ofertele acceptate, iar logul lui ascunde avertismentele repetate. Exemple din jocul 2, cu Nord:
+
+| Runda | Outpost | Plafonul nostru | Vândut cu |
+|---|---|---|---|
+| 3 | Ginger | 46 641 | 55 159 |
+| 8 | Farwatch | 49 984 | 60 322 |
+| 6, 9, 12, 13 | outposturi cu o zonă | ~32 000–34 000 | 43 000–54 000 |
+
+Outposturile ieftine (Creosote, vândut cu 2; Sage și Heat Haze, cu ~1 600; Windscar, cu 10 591) au fost sărite. Valoarea lor relativă era 0,56–0,81, sub pragul de răbdare de 0,79–1,0. **Prețul nu intră deloc în decizie.**
+
+Cea mai gravă greșeală se vede în jocul 2:
+- Runda 17: botul intră în modul „trebuie să câștig” și cumpără outposturi slabe (valoare relativă 0,52–0,97) cu tot plafonul.
+- Runda 27: vine Lowmarch Provision, cu **valoare 1,98**, cel mai bun outpost din joc. Ne mai rămăseseră doar 29 250 (s-a vândut cu 70 400).
+- Runda 29: vine Basalt Market Hall, cu **valoare 2,46**. Tot 29 250 aveam (s-a vândut cu 36 841).
+
+Botul *știa* că urmează outposturi mult mai bune, dar regula `urgent_after_progress = 0.4` l-a făcut să-și cheltuiască banii înainte.
+
+`smart_amount` n-a funcționat deloc. Rivalul estimat a fost **69 000 la fiecare decizie**, așa că suma oferită a fost mereu egală cu plafonul.
+
+### 6.3 Majoritatea ofertelor respinse le-am pierdut în fața propriilor boturi
+
+| | Acceptate | Respinse: oferta mai mare era a unui bot de-al nostru | Respinse: oferta mai mare era a unui rival |
+|---|---|---|---|
+| Jocul 2 | 22 | **37** | 19 |
+| Jocul 3 | 20 | **32** | 2 |
+
+E un efect al faptului că am rulat 6 boturi pe același laptop, care trimiteau în aceeași milisecundă. Duminică dispare. Concluzia: **în meciurile de antrenament ar trebui să rulăm mai puține copii**, altfel ne încurcăm singuri.
+
+### 6.4 Stocul de la început: n-a fost destul cash
+
+Planul pentru primele contracte a fost redus la **29–73% din cât era nevoie** (`scale` = 0,29–0,73 în jocul 2) din lipsă de cash. După licitație, fiecărui bot îi rămăseseră 33 000–44 000. Imediat după, apar mesaje `order_unaffordable`, la un sold de ~2 000.
+
+Cauza nu e calculul cererii, ci faptul că **contractele de 17 tick-uri se plătesc integral în avans**. Asta leagă direct propunerile 1 și 5: un plafon mai mare la licitație cere contracte de început mai scurte, altfel rămânem și mai repede fără stoc.
+
+### 6.5 Rating: media zonei e estimată corect; problema e că prețul aproape nu se schimbă
+
+- **Media zonei e estimată perfect.** Am comparat `zone_avg` din fiecare decizie cu media reală din vânzările serverului: eroarea mediană e 0,0%, pe ~13 000 de comparații. Ipoteza 1 de la secțiunea 3.2 e infirmată.
+- Prețul nostru a stat la −2,5% … +2,7% față de media reală a zonei. N-am fost cu 8–12% peste medie. Media e ponderată cu vânzările și include volumul nostru mare, deci ne „trage” spre prețul nostru.
+- **Problema reală:** în tick-urile 50–450, **99% din deciziile de preț au fost `mpc_hold`**, adică am păstrat prețul vechi. Prețul s-a schimbat doar de 0–9 ori pe joc.
+  - Cauza e `price_change_min_gain = 0.01`: un preț nou trebuie să aducă cu 1% mai mult profit *pe tot orizontul*.
+  - Profitul variază foarte puțin când prețul e aproape de optim, deci pragul ăsta nu e aproape niciodată atins.
+  - Practic, algoritmul de preț e blocat.
+- Orizontul a fost scurt în jocul 2: în medie 74–136 de tick-uri, din ~350–450 rămase. Pe un tick de 1 s, cele 6 boturi împărțeau procesorul aceluiași laptop. Un orizont scurt subestimează cât valorează ratingul în viitor.
+- **Concluzie pentru regula de rating:** varianta „rating peste cel mai bun rival din zonă” e utilă ca *rating minim*, dar mai întâi trebuie deblocat prețul. Înainte de orice altceva, trebuie testat un prag `price_change_min_gain` mult mai mic (de exemplu 0,001) sau unul raportat la profitul pe tick.
+
+### 6.6 Versiunile între ele
+
+| Bot (versiune) | Jocul 2 | Jocul 3 |
+|---|---|---|
+| Delta („licitație răbdătoare”) | **2,38M (#3)** | 1,18M (#17) |
+| Centru (CUR, vechi) | 1,79M | **2,69M (#2)** |
+| Est (CURQ) | 2,00M | 2,25M |
+| Sud (`main`) | 2,01M | 2,01M |
+| Vest (V2A) | 1,90M | 1,68M |
+| Nord (`main`) | 1,44M | 1,41M |
+
+Nicio versiune nu câștigă constant. Ce outposturi obții la licitație domină rezultatul, așa cum spune deja `CLAUDE.md`. Două jocuri nu sunt suficiente ca să alegem o versiune.

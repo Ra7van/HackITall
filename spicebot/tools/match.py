@@ -43,7 +43,7 @@ def main() -> None:
     ap.add_argument("--tick-ms", type=int, default=500)
     ap.add_argument("--round-s", type=int, default=2)
     ap.add_argument("--balance", type=int, default=100000)
-    ap.add_argument("--players", nargs="+", required=True, help="kind:team  kind in spice|ext|reference|aggressive|coop|spice@cfg.json")
+    ap.add_argument("--players", nargs="+", required=True, help="kind:team  kind in spice|ext|reference|aggressive|coop|spice@cfg.json|rival-<mode>[@params.json]")
     ap.add_argument("--log-dir", default=os.path.join(ROOT, "logs"))
     ap.add_argument("--extra", default="{}", help="extra JSON fields for game/init")
     ap.add_argument("--json-out", default=None, help="append a JSON result line here")
@@ -99,6 +99,13 @@ def main() -> None:
                    "--log-dir", a.log_dir, "--label", team]
             if "@" in kind:
                 cmd += ["--config", kind.split("@", 1)[1]]
+        elif kind.startswith("rival-"):
+            # rival-<mode>[@params.json]  (tools/rivals.py)
+            mode, _, pfile = kind[len("rival-"):].partition("@")
+            cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "rivals.py"), "--server", a.server,
+                   "--api-key", key, "--mode", mode]
+            if pfile:
+                cmd += ["--params", open(pfile, encoding="utf-8").read()]
         else:
             cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "archetype.py"), "--server", a.server,
                    "--api-key", key, "--mode", kind]

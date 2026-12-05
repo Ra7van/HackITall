@@ -106,6 +106,18 @@ Botul nu conține nume, ID-uri sau valori din vreo hartă; totul se citește din
 
 Rămân presupuse doar constantele ascunse ale ratingului (ținta de servire, recompensă, penalizare, sensibilitatea la preț), cu valorile din manual. Dacă diferă, deciziile de preț pierd din calitate, dar prognoza vânzărilor rămâne corectă.
 
+### Boți rivali după echipe reale (`tools/rivals.py`)
+
+Cinci stiluri reconstituite din meciul 12 (fără noi), analiza e în `strategie/05_ANALIZA_RIVALI_GAME12.md`:
+- `escalator` (Andrei), `climber` (Diana, Wildcard), `fixed` (Yolooo), `sniper` (Moto), `valuer` (ioan);
+- în `match.py`/`tournament.py` se dau ca `rival-<stil>` sau `rival-<stil>@parametri.json`.
+
+Exemplu, cu amestecul din meciul 12:
+
+```bash
+python tools/tournament.py --name rv --teams 12 --matches 6 --ticks 500 --tick-ms 1000 --round-s 5 --clear-memory --variants OURS=configs/safe_new.json OURS=configs/safe_new.json --fillers rival-escalator rival-escalator rival-escalator rival-climber rival-climber rival-climber rival-sniper rival-sniper rival-fixed rival-valuer
+```
+
 Suita de robustețe (`tools/suite.py`) rulează aceeași listă de boți pe hărți intenționat diferite:
 - regula raftului: aleator, după cerere împărțită, după zonă, după populație totală;
 - prețuri 8 / 22 / 60, populație 335 / 600, 3 sau 4 outposturi pe zonă;

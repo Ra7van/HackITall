@@ -25,7 +25,7 @@ Competition facts (Sunday, from the organizers' chat; may still change):
 | `strategie/02_PLAN_IMPLEMENTARE.md` | Strategy, rival strategies and counters, tuning results (§16) (RO) |
 | `spicebot/` | **Our bot.** `README.md` there has run/test commands and the final config table |
 | `spicebot/spicebot/` | Bot package (see Architecture) |
-| `spicebot/tools/` | `verify.py` (**verification report**), `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `gen_map.py` (random maps with deliberately varied shelf rules, price and population scales), `suite.py` (robustness suite across maps AND game settings), `chaos.py` (fault injection: stream takeover, crash/restart) |
+| `spicebot/tools/` | `verify.py` (**verification report**), `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `rivals.py` (**rival bots modelled on real teams**, see below), `gen_map.py` (random maps with deliberately varied shelf rules, price and population scales), `suite.py` (robustness suite across maps AND game settings), `chaos.py` (fault injection: stream takeover, crash/restart) |
 | `spicebot/configs/` | JSON overrides for `BotConfig` (tuning variants; `rivalmodel.json` is optional for Sunday) |
 | `spicebot/memory/` | Learned auction knowledge per server+team (persists across games/restarts) |
 | `spicebot/logs/`, `spicebot/tournament/` | Run logs (JSONL) and tournament results; large, not needed to sync |
@@ -117,6 +117,27 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 - Customers split by rating; the price signal on rating is unbounded below. Being >8% above the zone average (with 100% service) loses rating. A price ≥ R freezes rating (no demand, no penalty).
 - A store with no price set sells for free. A store with no stock still takes customers and gets the stockout penalty.
 
+## Rival bots modelled on real teams (`spicebot/tools/rivals.py`)
+
+Built from the full server dump of practice game 12 (5 Dec, 12 other teams, none of them ours); the analysis is
+`strategie/05_ANALIZA_RIVALI_GAME12.md`. Five styles, each a *competent* version of what a real team did
+(demand-sized supply with our model, supplier-capacity check, cancels contracts stuck in the queue):
+
+| Mode | Real team | Auction | Price |
+|---|---|---|---|
+| `escalator` | Andrei 1-3 | from the open, +40% over the high bid every cooldown, cap up to 85% of starting cash on big outposts | 0.49 R rising with rating |
+| `climber` | Diana 1-2, Wildcard 2 | last ~1.5 s, +5% each cooldown | 0.42 R until rating ~5, then up to the static optimum |
+| `fixed` | Yolooo 1 | fixed steps of 6% of starting cash (max ~21%), ~5 s before the end | fixed 0.45 R |
+| `sniper` | Moto 1-2 | small increment ~3 s before the end, then a 90 ms snipe up to 82% | fixed 0.56 R, 20-tick contracts |
+| `valuer` | ioan 1 | one bid ~4.5 s before the end at its own valuation | fixed 0.55 R |
+
+Prices are fractions of R = k x average wholesale (k = 3 assumed) and bids are fractions of starting cash, so
+they work on any map. Use them in `match.py` / `tournament.py` as `rival-<mode>` (optionally
+`rival-<mode>@params.json` to override any parameter in `MODES`), e.g. the game-12 mix:
+`--fillers rival-escalator rival-escalator rival-escalator rival-climber rival-climber rival-climber rival-sniper rival-sniper rival-fixed rival-valuer`.
+Climbers need long games (500 ticks) to reach their harvest phase; at 300 ticks they are handicapped.
+Local extra teams (iota...mu) must exist on the local server first (`keys_local.json`, see Setup).
+
 ## How to change strategy safely
 
 1. Make the change behind a flag in `BotConfig` (default off).
@@ -137,5 +158,6 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 - Tested on two generated **40-outpost maps with 20 teams** at 2 s ticks: our 10 bots took places 1–10. A stream takeover (second SSE stream with our key) was recovered within the same tick, and a bot killed mid-game and restarted resumed without re-buying the opening or resetting prices.
 - Fixed from those tests: shelf-bound stores were discarding paid stock, so overflow cancellation is now an economic decision (waste avoided vs 20% penalty), with waste down ~60%. Late auction bids went from 9% to 1% after raising the snipe margin to 260 ms; learning can only widen it.
 - 5 Dec evening: after the practice games, all new features are **on by default** (team decision, before the tournament validation finished): drift-aware deadline clock (`clock_sync_v2`, fixes snipes leaving ~1 s early), adaptive auction budget with a top-store cap, bargain bids, learned snipe lead (RFC 6298) with a warm bid connection, two-shot bids, rating floor (best rival in our zones + 0.15), a price-hold rule based on per-tick profit, and a shorter cash-limited opening. `configs/old.json` restores the previous behaviour for A/B runs (`configs/cur.json` = `{}` now means the new defaults). `tools/ping.py` measures RTT to the server.
+- 5 Dec night: rival bots from game 12 added (`tools/rivals.py`). First results (300-tick matches, 12 teams = 2 ours + the game-12 mix): our two bots took 1st and 2nd in the first two matches (~743k vs ~436k for the best rival style); full results in `strategie/05_ANALIZA_RIVALI_GAME12.md` §6.
 - Not yet tested: real network latency for the last-moment bid (measure on Sunday morning).
 - Docs language: Romanian for team documents; code and code comments in English.

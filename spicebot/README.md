@@ -42,6 +42,8 @@ Cauza: cu `rating_floor`, prețul mediu scade la 29–34 față de 43, deci marj
 
 **Decizie (6 dec):** `safe_new` e acum configurația implicită: `rating_floor`, `adaptive_budget` și `two_shot` sunt oprite, restul funcțiilor noi rămân pornite. `configs/safe_new.json` e gol (= implicit). Pentru a le testa din nou: `{"rating_floor": true, "adaptive_budget": true, "two_shot": true}`.
 
+**Prioritate intersecții (6 dec, implicit oprită):** `multizone_priority` (`configs/multizone.json` = `{"multizone_priority": 1.0}`): cât timp nu deținem niciun magazin care servește 2+ zone, valoarea acestor magazine se înmulțește cu (1+x). Test local scurt (6 echipe): ambii boți cu flag au luat cel puțin un magazin de intersecție. Încă nu e validat cu `suite.py`, deci rămâne opțional.
+
 Pornire meci (boți + evenimente brute + recorder REST pentru datele publice ale tuturor echipelor):
 
 ```powershell

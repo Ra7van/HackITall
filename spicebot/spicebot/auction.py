@@ -374,6 +374,14 @@ class AuctionEngine:
         if self.cfg.auction_mode == "sorter":
             return self._decide_sorter(ev, rid, sid, held, need)
         mv = self.marginal_values(sid)
+        if self.cfg.multizone_priority > 0:
+            # priority: own at least one store at the intersection of 2+ zones. While we have none, such stores
+            # are worth (1 + priority) times more (higher cap, passes the patience rule); afterwards, normal values.
+            have_multi = any(len(self.w.stores[x].zones) >= 2 for x in held)
+            if not have_multi:
+                for k in list(mv):
+                    if len(self.w.stores[k].zones) >= 2:
+                        mv[k] *= 1.0 + self.cfg.multizone_priority
         my_v = mv.get(sid, 0.0)
         others = sorted((v for k, v in mv.items() if k != sid), reverse=True)
         pending_after = len(others)

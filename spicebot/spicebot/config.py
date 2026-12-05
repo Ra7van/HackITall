@@ -41,6 +41,7 @@ class BotConfig:
     rival_prior_frac: float = 0.6            # assumed share of cash a rival bids before we have observed it
     denial_weight: float = 0.3               # value of blocking a rival's zone monopoly (customer-equivalents per pop)
     weak_cash_weight: float = 0.85           # weight of a cash-poor rival's store in zone shares (<1 = weaker competitor)
+    multizone_priority: float = 0.0          # >0: until we own a store serving 2+ zones, such stores are worth (1+x) times more
     # valuation v2 (off = previous valuation)
     valuation_v2: bool = True                # best mean in two robustness suites (with share_exponent 0.5 + shelf cap)
     share_exponent: float = 0.5              # zone share = (ours/total)**exp; <1 leans toward the whole zone (we win ratings)

@@ -43,6 +43,29 @@ python -u -m spicebot --server https://URL-PRIMIT --api-key CHEIA-NOASTRA --labe
 
 Pentru a porni modelul de rivali la licitație: `--config configs/rivalmodel.json`, cu `{"rival_bid_model": true}`.
 
+## Verificare după orice meci
+
+```powershell
+python tools\verify.py logs\<folderul-meciului>
+```
+
+Raportul ia fiecare bot de-al nostru din loguri și afișează OK / ATENȚIE / PROBLEMĂ pentru:
+- identificare și hartă, erori;
+- licitație: câte outposturi, cât am plătit, oferte la timp, plafon în buget;
+- deschiderea la tick 0 și reluarea după restart (fără a doua deschidere);
+- reconectarea stream-ului și decizii în fiecare tick;
+- timpul de calcul față de buget;
+- **prognoza vânzărilor față de vânzările reale** și parametrii estimați;
+- prețuri valide;
+- tick-uri fără marfă, marfă aruncată, contracte;
+- scorul și locul din clasamentul serverului.
+
+Iese cu cod 1 dacă există vreo PROBLEMĂ. A fost verificat:
+- **pe date reale:** 0 probleme pe testele finale;
+- **pe defecte introduse intenționat** (o eroare, un gol de 10 tick-uri, prognoze greșite, preț 0, deschidere refăcută după restart): toate 5 marcate PROBLEMĂ.
+
+Duminică, după fiecare rundă: `python tools\verify.py logs` (folderul cu logul rundei).
+
 ## Testare locală
 
 Server local (al nostru rulează pe 8081, ca să nu atingă serverul de pe 8080):

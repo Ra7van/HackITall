@@ -25,7 +25,7 @@ Competition facts (Sunday, from the organizers' chat; may still change):
 | `strategie/02_PLAN_IMPLEMENTARE.md` | Strategy, rival strategies and counters, tuning results (§16) (RO) |
 | `spicebot/` | **Our bot.** `README.md` there has run/test commands and the final config table |
 | `spicebot/spicebot/` | Bot package (see Architecture) |
-| `spicebot/tools/` | `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `gen_map.py` (random maps like the organizers' generator, e.g. 40 outposts), `chaos.py` (fault injection: stream takeover, crash/restart) |
+| `spicebot/tools/` | `verify.py` (**verification report**), `match.py` (one local match, `--map-id`), `tournament.py` (variant comparison), `analyze.py` (log metrics), `archetype.py` (simple rival bots), `gen_map.py` (random maps like the organizers' generator, e.g. 40 outposts), `chaos.py` (fault injection: stream takeover, crash/restart) |
 | `spicebot/configs/` | JSON overrides for `BotConfig` (tuning variants; `rivalmodel.json` is optional for Sunday) |
 | `spicebot/memory/` | Learned auction knowledge per server+team (persists across games/restarts) |
 | `spicebot/logs/`, `spicebot/tournament/` | Run logs (JSONL) and tournament results; large, not needed to sync |
@@ -82,7 +82,7 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 2. Delete `spicebot/memory/` for a clean start; start the bot with the production URL and our key **in LOBBY, before the auction**.
 3. Check: log line `identified as …`, SSE connected, `world` record with the right store count.
 4. Laptop on power, sleep off, stable network. Do not touch the bot during a round.
-5. Between rounds: read logs (`python tools\analyze.py "logs\*.jsonl"`), adjust **parameters only**; optionally enable `configs/rivalmodel.json` after round 1.
+5. Between rounds: run the verification report `python tools\verify.py logs` (OK / ATENTIE / PROBLEMA per check, exit code 1 on any PROBLEMA), then adjust **parameters only**; optionally enable `configs/rivalmodel.json` after round 1.
 
 ## Hard rules (everyone, every Claude session)
 
@@ -122,6 +122,7 @@ python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
 2. Compare with a tournament (12 teams = the final store/team ratio, ≥ 6 matches):
    `python tools\tournament.py --name X --teams 12 --matches 6 --ticks 300 --tick-ms 1000 --variants A=configs/a.json B=configs/b.json --fillers coop aggressive reference aggressive`
 3. Expect **±10% noise** between variants from auction luck. Trust consistent multi-round trends and the efficiency metrics (stockouts, waste, cancellations), not one match.
+   After any code change, run `python tools\verify.py <log folder>` on a fresh match. It must report 0 PROBLEMA (model forecast accuracy, no decision gaps, no errors, valid prices, resume without a second opening).
 4. Flip the default only after it wins, and update `spicebot/README.md` (config table) and `strategie/02_PLAN_IMPLEMENTARE.md` §16.
 
 ## Current status (5 Dec 2026, updated after the 40-outpost tests)

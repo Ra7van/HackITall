@@ -25,10 +25,10 @@ class BotConfig:
     # 7 rounds while 2-zone stores went for 44-83k; every winner owned one)
     reserve_v2: bool = False
     reserve_boot_ticks_v2: int = 6           # one shortest useful contract at a realistic demand
-    reserve_max_frac_v2: float = 0.25
+    reserve_max_frac_v2: float = 0.20
     big_store_budget: bool = False
-    big_q: float = 0.8                       # top store = crowd percentile (shelf + population) at least this
-    big_share: float = 0.8                   # a top store may take this share of the free cash
+    big_q: float = 0.8                       # top store = crowd percentile (shelf + population) at least this, or 2+ zones
+    big_share: float = 0.85                  # a top store may take this share of the free cash
     big_price_prior: float = 0.55            # expected top-store price / starting cash before observing any
     urgent_after_progress: float = 0.4       # with zero stores after this share of the auction, bid as if we must win
     first_store_budget_share: float = 0.55   # share of free budget for the 1st of 2 needed stores
@@ -58,7 +58,7 @@ class BotConfig:
     # the old amount, overpay 13% instead of 44% of the starting cash
     amount_v2: bool = False
     amount_q: float = 0.9                    # quantile of observed late raises used as the markup
-    amount_m_prior: float = 0.3              # markup before amount_min_obs rounds were observed (data: q90 0.36)
+    amount_m_prior: float = 0.25             # markup before amount_min_obs rounds were observed (data: q90 0.36)
     amount_m_min: float = 0.1
     amount_m_max: float = 1.0
     amount_min_obs: int = 8

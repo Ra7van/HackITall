@@ -778,8 +778,9 @@ class AuctionEngine:
 
     # ------------------------------------------------------------------ big-store budget
     def is_big(self, sid: int) -> bool:
-        """A top store by what the crowd looks at (shelf + reachable population percentile on this map)."""
-        return self._consensus_score(sid) >= self.cfg.big_q
+        """A top store: serves 2+ zones (the spec: keep money for a 2-zone outpost), or ranks high by what the crowd
+        looks at (shelf + reachable population percentile on this map)."""
+        return len(self.w.stores[sid].zones) >= 2 or self._consensus_score(sid) >= self.cfg.big_q
 
     def expected_big_price(self, b0: int) -> int:
         xs = sorted(self.big_prices)

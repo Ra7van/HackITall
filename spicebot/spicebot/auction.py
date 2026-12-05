@@ -6,6 +6,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from . import bidding
+from .timing import ClockSync, clamp_lead, k_for, now_ms
 from .transport import RestClient
 
 log = logging.getLogger("auction")
@@ -22,6 +24,11 @@ class RoundPlan:
     thread: threading.Thread | None = None
     done: bool = False
     margin_ms: float | None = None   # per-plan snipe margin (sorter mode); None = configured margin
+    bid_sent: bool = False           # at least one bid request went out for this round
+    d: float = 0.0                   # desperation when planned
+    pred: int = 0                    # predicted best rival bid
+    two_shot: bool = False
+    bargain: bool = False
 
 
 @dataclass
@@ -51,6 +58,8 @@ class AuctionEngine:
         self.memory_path: str | None = None
         self.rival_fracs: dict[str, list[float]] = {}   # observed bid / balance per rival team (persisted)
         self.round_balances: dict[int, dict[str, int]] = {}
+        self.clock = ClockSync()
+        self.lost_bids = 0            # rounds lost in a row in which we sent a bid (reset on a win)
 
     # ------------------------------------------------------------------ persistent memory
     def load_memory(self, path: str) -> None:
@@ -120,6 +129,10 @@ class AuctionEngine:
 
     def server_offset(self) -> float:
         """local_ms - server_ms (includes one-way latency; the minimum sample is the best estimate)."""
+        if self.cfg.clock_sync_v2:
+            o = self.clock.offset(now_ms())
+            if o is not None:
+                return o
         xs = sorted(self.mem.clock_offsets[-30:])
         if not xs:
             return 0.0
@@ -343,6 +356,10 @@ class AuctionEngine:
         # of the starting cash is enough.
         return min(per_store * n_stores, int(self.cfg.reserve_max_frac * b0)) if b0 else per_store * n_stores
 
+    def desperation(self, progress: float) -> float:
+        held = len([x for x, s in self.w.stores.items() if s.owner == self.w.team_name])
+        return bidding.desperation(held, self.cap_stores(), progress, self.lost_bids, self.cfg)
+
     def decide(self, ev: dict) -> RoundPlan | None:
         rid = int(ev["roundId"])
         sid = self.w.store_by_name.get(ev.get("storeName"))
@@ -371,7 +388,8 @@ class AuctionEngine:
         must = pending_after < need or (pending_after <= need + 1 and scarcity >= 1.0)
         progress_now = len(self.w.closed_rounds) / max(1, len(self.w.stores))
         # never end the auction with zero stores: without one we cannot trade at all (DNQ)
-        urgent = not held and progress_now >= self.cfg.urgent_after_progress
+        urgent_at = self.cfg.ab_urgent_after if self.cfg.adaptive_budget else self.cfg.urgent_after_progress
+        urgent = not held and progress_now >= urgent_at
         must = must or urgent
         ratio = my_v / alt if alt > 1e-9 else 10.0
         balance = self.w.balance or int(self.s.get("startingBalance", 0))
@@ -382,25 +400,42 @@ class AuctionEngine:
             self.jlog("auction_skip", round=rid, store=sid, reason="no_free_budget", balance=balance,
                       reserve=self.reserve_needed(len(held) + need))
             return None
-        if need >= 2:
-            share = self.cfg.first_store_budget_share + self.cfg.great_store_bonus_share * max(0.0, min(1.0, ratio - 1.0))
-            cash_cap = int(free * min(0.85, share))
-        else:
-            cash_cap = int(free)
         if my_v <= 0:
             if self.w.membership_coverage() < 0.999 or not self.w.stores[sid].zones:
                 my_v = max(1e-6, alt) if alt > 0 else 1.0     # unknown store: treat as average, do not skip
                 ratio = 1.0
             else:
                 return None
+        adaptive = self.cfg.adaptive_budget
+        b0 = int(self.s.get("startingBalance", 0)) or balance
         # patience: early rounds (everyone still has full cash) demand a clearly better store
         total_rounds = max(1, len(self.w.stores))
         progress = len(self.w.closed_rounds) / total_rounds
         threshold = self.cfg.min_value_ratio_to_bid + self.cfg.patience_bonus * max(0.0, 1.0 - progress / 0.6)
+        d = self.desperation(progress) if adaptive else 0.0
+        q = self._percentile(my_v, list(mv.values()))
+        if adaptive:
+            threshold = bidding.skip_threshold(threshold, d)
         if not must and ratio < threshold:
+            if self.cfg.bargain_bids and need >= self.cap_stores() and ratio >= self.cfg.bargain_min_ratio:
+                return self._bargain_plan(ev, rid, sid, free, balance, need, progress, q, d, ratio, my_v, alt)
             self.jlog("auction_skip", round=rid, store=sid, value=my_v, alt=alt, ratio=ratio, threshold=threshold)
             return None
-        cap = cash_cap if must else int(cash_cap * max(0.3, min(1.0, ratio)))
+        top = 0
+        if adaptive:
+            share = bidding.adaptive_share(progress, need, q, d, self.cfg)
+            cash_cap = int(free) if must else int(free * share)
+            top = bidding.top_store_cap(q, balance, b0, len(held), need, self.cfg)
+            cash_cap = max(cash_cap, top)
+            cap = cash_cap
+        else:
+            share = None
+            if need >= 2:
+                share = self.cfg.first_store_budget_share + self.cfg.great_store_bonus_share * max(0.0, min(1.0, ratio - 1.0))
+                cash_cap = int(free * min(0.85, share))
+            else:
+                cash_cap = int(free)
+            cap = cash_cap if must else int(cash_cap * max(0.3, min(1.0, ratio)))
         arb = 1.0
         if self.cfg.arbitrage_strength > 0 and not must:
             # value arbitrage: pay more where the crowd under-rates the store, less where it over-rates it
@@ -408,7 +443,8 @@ class AuctionEngine:
             v_pct = self._percentile(my_v, [mv[k] for k in pool_ids])
             c_pct = self._percentile(self._consensus_score(sid), [self._consensus_score(k) for k in pool_ids])
             arb = max(0.6, min(1.4, 1.0 + self.cfg.arbitrage_strength * (v_pct - c_pct)))
-            cap = min(int(cap * arb), int(free) if free > 0 else cap)
+            ceiling = max(int(free), top) if free > 0 else cap
+            cap = min(int(cap * arb), ceiling)
         # never pay more than what any eligible rival can afford (+1)
         cap_s = self.cap_stores()
         rival_max = 0
@@ -430,12 +466,38 @@ class AuctionEngine:
         if self.cfg.smart_amount:
             # bid what is needed to beat the expected best rival bid, not a fixed share of our cap
             pred = self._predicted_rival_bid(must)
-            amount = max(min_bid, min(cap, pred + self.cfg.bid_increment))
+            if adaptive:
+                amount = bidding.bid_amount(pred, cap, d, self.cfg.bid_increment, min_bid)
+            else:
+                amount = max(min_bid, min(cap, pred + self.cfg.bid_increment))
+        two = bool(self.cfg.two_shot and (must or d >= self.cfg.two_shot_desp or q >= self.cfg.ab_top_quality))
         plan = RoundPlan(round_id=rid, store_id=sid, ends_at=float(ev["endsAtEpochMs"]), cap=cap, amount=amount,
-                         reason=f"v={my_v:.0f} alt={alt:.0f} ratio={ratio:.2f} need={need} must={must} scar={scarcity:.2f}")
+                         reason=f"v={my_v:.0f} alt={alt:.0f} ratio={ratio:.2f} need={need} must={must} scar={scarcity:.2f}",
+                         d=d, pred=int(pred or 0), two_shot=two)
         self.jlog("auction_plan", round=rid, store=sid, cap=cap, amount=amount, value=my_v, alt=alt, arb=round(arb, 3),
                   pred_rival=pred,
-                  ratio=ratio, need=need, must=must, scarcity=scarcity, rival_max=rival_max, free=free)
+                  ratio=ratio, need=need, must=must, scarcity=scarcity, rival_max=rival_max, free=free,
+                  progress=round(progress, 3), q=round(q, 3), d=round(d, 3),
+                  share=round(share, 3) if share is not None else None, top=top, lost_bids=self.lost_bids,
+                  two_shot=two)
+        return plan
+
+    def _bargain_plan(self, ev, rid, sid, free, balance, need, progress, q, d, ratio, my_v, alt) -> RoundPlan | None:
+        """A store our patience skips can still be worth it if it goes cheap: bid high + 1 at the deadline,
+        up to a small cap. Only while we hold no store, so a slot stays free for a good one."""
+        if self.cfg.adaptive_budget:
+            base = free * bidding.adaptive_share(progress, need, q, d, self.cfg)
+        else:
+            base = free * min(0.85, self.cfg.first_store_budget_share)
+        cap = int(base * self.cfg.bargain_frac * min(1.0, ratio))
+        cap = min(cap, balance)
+        min_bid = int(self.s.get("minBid", 1))
+        if cap < min_bid:
+            return None
+        plan = RoundPlan(round_id=rid, store_id=sid, ends_at=float(ev["endsAtEpochMs"]), cap=cap, amount=min_bid,
+                         reason=f"bargain v={my_v:.0f} alt={alt:.0f} ratio={ratio:.2f}", d=d, bargain=True)
+        self.jlog("auction_plan", round=rid, store=sid, cap=cap, amount=min_bid, value=my_v, alt=alt, ratio=ratio,
+                  need=need, must=False, bargain=True, progress=round(progress, 3), q=round(q, 3), free=free)
         return plan
 
     def _decide_sorter(self, ev: dict, rid: int, sid: int, held: list[int], need: int) -> RoundPlan | None:
@@ -478,6 +540,7 @@ class AuctionEngine:
                     off = recv_ms - start
                     if -60_000 < off < 60_000:
                         self.mem.clock_offsets.append(off)
+                        self.clock.add(recv_ms, start)
                 self.refresh_balances()
                 self.round_balances[rid] = dict(self.balances)
                 self._observe_bid(rid, ev.get("currentLeader"), int(ev.get("currentHighBid") or 0))
@@ -505,6 +568,10 @@ class AuctionEngine:
             plan = self.plans.get(rid)
             if plan:
                 plan.done = True
+            if ev.get("currentLeader") == self.w.team_name:
+                self.lost_bids = 0
+            elif plan and plan.bid_sent:
+                self.lost_bids += 1
             try:
                 self.save_memory()
             except OSError as e:
@@ -513,10 +580,37 @@ class AuctionEngine:
                       winner=ev.get("currentLeader"), outcome=ev.get("winOutcome"))
 
     # ------------------------------------------------------------------ sniping
+    def server_now(self) -> float:
+        return now_ms() - self.server_offset()
+
+    def _send_lead_ms(self, plan: RoundPlan) -> float:
+        """How long before the server deadline the snipe request leaves."""
+        margin = plan.margin_ms if plan.margin_ms is not None else self.cfg.snipe_margin_ms
+        base = self.rest.rtt_quantile(0.95, 60.0) + margin
+        dr = getattr(self.rest, "deadline_rtt", None)
+        if self.cfg.adaptive_margin and plan.margin_ms is None and dr is not None:
+            lead = dr.lead_ms(k_for(plan.d, self.cfg))
+            if lead is not None:
+                if dr.samples == 0:
+                    # only pings so far: a GET is faster than a bid under load, so never lead less than
+                    # the fixed formula until real bid round trips have been measured
+                    lead = max(lead, base)
+                return clamp_lead(lead, float(self.s.get("pollIntervalMs", 250)), self.cfg)
+        return base
+
+    def in_quiet_window(self, server_ms: float | None = None) -> bool:
+        """True in the last moments of an open round, when we keep the network free for our bid."""
+        now = self.server_now() if server_ms is None else server_ms
+        win = max(1000.0, 4.0 * float(self.s.get("pollIntervalMs", 250)))
+        for ev in list(self.w.open_rounds.values()):
+            ends = float(ev.get("endsAtEpochMs") or 0)
+            if ends and 0 <= ends - now <= win:
+                return True
+        return False
+
     def _sleep_until(self, local_ms: float) -> None:
         while True:
-            now = time.time() * 1000.0
-            d = local_ms - now
+            d = local_ms - now_ms()
             if d <= 0:
                 return
             if d > 30:
@@ -524,24 +618,62 @@ class AuctionEngine:
             else:
                 time.sleep(0.001)
 
-    def _attempt(self, plan: RoundPlan, amount: int):
+    def _sleep_until_server(self, server_ms: float) -> None:
+        """Sleep until the given server time; the offset is re-read while waiting (clock drift)."""
+        while True:
+            d = server_ms + self.server_offset() - now_ms()
+            if d <= 0:
+                return
+            if d > 30:
+                time.sleep(min(d - 20, 250.0) / 1000.0)
+            else:
+                time.sleep(0.001)
+
+    def _attempt(self, plan: RoundPlan, amount: int, learn: bool = True, lead: float | None = None):
         cd = self.cooldown_ms()
-        now = time.time() * 1000.0
-        if now - self.last_bid_attempt < cd:
+        if now_ms() - self.last_bid_attempt < cd:
             self._sleep_until(self.last_bid_attempt + cd + 2)
-        self.last_bid_attempt = time.time() * 1000.0
+        self.last_bid_attempt = now_ms()
+        plan.bid_sent = True
         r = self.rest.bid(plan.round_id, amount, timeout=1.5)
+        dr = getattr(self.rest, "deadline_rtt", None)
+        if dr is not None and r.status != 0:
+            # an early shot is a real bid round trip too; only a deadline shot can teach "too late"
+            dr.on_bid(r.rtt_ms, expired=learn and r.error_code == "ROUND_EXPIRED")
+        extra = {}
+        if dr is not None and dr.srtt is not None:
+            extra = dict(srtt=round(dr.srtt, 1), rttvar=round(dr.rttvar, 1), reserve=round(dr.reserve, 1))
         self.jlog("bid", round=plan.round_id, amount=amount, status=r.status, code=r.error_code, msg=r.message[:160],
-                  rtt=round(r.rtt_ms, 1))
+                  rtt=round(r.rtt_ms, 1), lead_ms=round(lead, 1) if lead is not None else None,
+                  left_ms=round(plan.ends_at - self.server_now(), 1), first_shot=not learn, **extra)
         return r
 
     def _snipe(self, plan: RoundPlan) -> None:
         try:
-            off = self.server_offset()
-            rtt = self.rest.rtt_quantile(0.95, 60.0)
-            margin = plan.margin_ms if plan.margin_ms is not None else self.cfg.snipe_margin_ms
-            send_local = plan.ends_at + off - rtt - margin
-            self._sleep_until(send_local)
+            # keep the bid connection warm (cheap GETs, well before the deadline) and seed the estimator
+            dr = getattr(self.rest, "deadline_rtt", None)
+            ping = getattr(self.rest, "ping_bid", None)
+            if (ping is not None and self.cfg.adaptive_margin and self.cfg.am_warm_pings > 0
+                    and plan.ends_at - self.server_now() > 1500.0):
+                for x in ping(int(self.cfg.am_warm_pings)):
+                    if dr is not None:
+                        dr.seed(x)
+            lead = self._send_lead_ms(plan)
+            inc = self.cfg.bid_increment
+            if plan.two_shot:
+                reserve = dr.reserve if dr is not None else 0.0
+                first_srv = plan.ends_at - (self.cooldown_ms() + 2.0 * lead + reserve)
+                if self.server_now() < first_srv - 20:
+                    self._sleep_until_server(first_srv)
+                    with self.lock:
+                        st = self.round_state.get(plan.round_id, {})
+                    if not plan.done and st.get("status") != "CLOSED" and st.get("currentLeader") != self.w.team_name:
+                        high = int(st.get("currentHighBid") or 0)
+                        amt = max(min(plan.cap, plan.pred + inc), high + inc)
+                        if amt <= plan.cap:
+                            self._attempt(plan, amt, learn=False, lead=lead)
+                lead = self._send_lead_ms(plan)
+            self._sleep_until_server(plan.ends_at - lead)
             for attempt in range(3):
                 if plan.done:
                     return
@@ -552,16 +684,21 @@ class AuctionEngine:
                 if st.get("currentLeader") == self.w.team_name:
                     return
                 high = int(st.get("currentHighBid") or 0)
-                amount = max(plan.amount, high + self.cfg.bid_increment)
+                amount = max(plan.amount, high + inc)
                 if amount > plan.cap:
                     self.jlog("bid_skip_over_cap", round=plan.round_id, high=high, cap=plan.cap)
                     return
-                r = self._attempt(plan, amount)
+                r = self._attempt(plan, amount, lead=lead)
                 if r.ok:
                     return
                 code = r.error_code or ""
-                server_now = time.time() * 1000.0 - off
-                left = plan.ends_at - server_now
+                rtt = self.rest.rtt_quantile(0.95, 60.0)
+                left = plan.ends_at - self.server_now()
+                if code == "NETWORK":
+                    # the request may never have reached the server: retry while there is time
+                    if left > lead + self.cfg.snipe_min_lead_ms:
+                        continue
+                    return
                 if code == "BID_TOO_LOW":
                     # parse the new high from the message
                     import re
@@ -580,13 +717,15 @@ class AuctionEngine:
                     wait = r.retry_after_ms or self.cooldown_ms()
                     if left < wait + rtt + self.cfg.snipe_min_lead_ms:
                         return
-                    self.last_bid_attempt = time.time() * 1000.0 + wait - self.cooldown_ms()
+                    self.last_bid_attempt = now_ms() + wait - self.cooldown_ms()
                     continue
                 if code == "ROUND_EXPIRED":
-                    self.cfg.snipe_margin_ms = min(600.0, self.cfg.snipe_margin_ms + 60.0)
+                    if not self.cfg.adaptive_margin:
+                        self.cfg.snipe_margin_ms = min(600.0, self.cfg.snipe_margin_ms + 60.0)
                     return
                 if code == "INSUFFICIENT_FUNDS":
-                    self.refresh_balances()
+                    if not self.in_quiet_window():
+                        self.refresh_balances()
                     plan.cap = min(plan.cap, self.w.balance)
                     plan.amount = min(plan.amount, plan.cap)
                     if plan.amount <= high:

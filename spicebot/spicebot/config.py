@@ -54,6 +54,49 @@ class BotConfig:
     sorter_frac_second: float = 0.9
     sorter_offset_ms: float = 300.0
 
+    # ---- 6 Dec 2026: changes from the 5 Dec practice games (all off by default until tested) ----
+    # deadline clock: monotonic local clock + drift-aware server-offset tracking (a laptop clock drifted
+    # ~4% and stepped every ~30 s, so the old minimum-offset estimate sent every bid ~1 s early)
+    clock_sync_v2: bool = False
+    # adaptive budget: the cap grows with auction progress, store quality and desperation
+    adaptive_budget: bool = False
+    ab_share_start_first: float = 0.35       # share of free cash at progress 0 when we still need 2 stores
+    ab_share_start_last: float = 0.6         # same when we need 1 store
+    ab_quality_min: float = 0.7              # multiplier for the worst store (value percentile 0)
+    ab_quality_max: float = 1.3              # multiplier for the best store (value percentile 1)
+    ab_desp_deficit: float = 0.6             # desperation per missing store, scaled by progress
+    ab_desp_loss: float = 0.15               # desperation per lost round in which we bid
+    ab_top_quality: float = 0.9              # value percentile from which a store counts as top
+    ab_top_share: float = 0.7                # a top store may take up to this share of the starting cash
+    ab_urgent_after: float = 0.75            # with adaptive_budget, the zero-store 'must' starts this late
+    # bargains: bid on a store our patience rule skips if it goes cheap (price-aware patience)
+    bargain_bids: bool = False
+    bargain_frac: float = 0.35               # bargain cap = this x the normal cap x value ratio
+    bargain_min_ratio: float = 0.4           # never for stores worth less than this vs the alternative
+    # sniping
+    adaptive_margin: bool = False            # TCP-style learned send lead instead of rtt_p95 + fixed margin
+    am_alpha: float = 0.125
+    am_beta: float = 0.25
+    am_k_min: float = 1.0
+    am_k_max: float = 4.0
+    am_reserve_ms: float = 40.0
+    am_reserve_max_ms: float = 600.0
+    am_reserve_decay_ms: float = 10.0
+    am_lead_max_polls: float = 4.0           # the lead never exceeds this many poll intervals
+    am_warm_pings: int = 3
+    two_shot: bool = False                   # a first bid one cooldown earlier, then the last-moment snipe
+    two_shot_desp: float = 0.6               # ... when desperation is at least this, or must, or a top store
+    # opening: when cash is short, use contracts this short (0 = previous floor of max(6, X/3))
+    opening_cash_floor_duration: int = 0
+    # pricing
+    price_hold_ticks: float = 0.0            # >0: keep the old price only if the new one gains less than
+                                             # this many ticks of profit (0 = old 1%-of-horizon rule)
+    rating_floor: bool = False               # keep our rating just above the best rival in our zones
+    rf_delta: float = 0.15                   # target = best rival rating + this (capped at the max rating)
+    rf_undercut: float = 0.08                # price this far below the zone average while under target
+    rf_max_undercut: float = 0.15            # never further below the zone average than this
+    rf_stop_frac: float = 0.1                # stop chasing in the last share of the game
+
     # ---- contracts ----
     supplier_premium_frac: float = 0.04      # premium over the listed price on contested suppliers (min 1 unit)
     max_premium_over_next: int = 0           # never offer more than next supplier's listed + this

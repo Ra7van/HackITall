@@ -84,6 +84,11 @@ class PricingEngine:
                     # small deterministic perturbation for identifiability of (dpc, R)
                     k = (t + sid) % 3
                     p = int(round(p * (0.94, 1.0, 1.06)[k]))
+            if self.cfg.rating_floor and p < self.cfg.freeze_price and remaining > endgame_ticks:
+                p2, why = self.rating_floor_price(sid, p, avail, u, remaining, end, ratings)
+                if p2 < p:
+                    p, mode = p2, mode + "+rfloor"
+                    self.jlog("rating_floor", store=sid, **why)
             # overflow guard: leftover after tomorrow's shopping + the delivery after it > shelf
             # => paid goods would be discarded; sell a bit more (bounded discount)
             if p < self.cfg.freeze_price and remaining > endgame_ticks:
@@ -101,6 +106,46 @@ class PricingEngine:
             self.jlog("price", store=sid, price=p, mode=mode, avail=avail, u=round(u, 2), R=round(R, 2),
                       dpc=round(self.est.dpc, 3), fc=forecasts[sid])
         return prices, forecasts
+
+    # ------------------------------------------------------------------ rating floor
+    def rating_floor_price(self, sid, p, avail, u, remaining, end, ratings) -> tuple[int, dict]:
+        """Cap the price so our rating climbs until it is just above the best rival in our zones.
+
+        Customers split by rating, so being the best-rated store in a zone matters; being far above the
+        next one does not. While below target, price a bit under the zone average (the price signal is
+        what moves the rating), never below cost and never so low that we would run out of stock
+        (a stockout costs far more rating than the price earns)."""
+        if remaining <= self.cfg.rf_stop_frac * max(1, end):
+            return p, {}
+        mine = set(self.w.my_store_ids())
+        zones = list(self.w.stores[sid].zones)
+        rivals = [ratings.get(m, self.w.stores[m].rating) for z in zones for m in self.w.zone_owned_members(z)
+                  if m not in mine]
+        if not rivals:
+            return p, {}
+        rmax = float(getattr(self.p, "rmax", 5.0))
+        target = min(rmax, max(rivals) + self.cfg.rf_delta)
+        ours = float(ratings.get(sid, self.w.stores[sid].rating))
+        if ours >= target:
+            return p, {}
+        avgs = [self.est.zone_avg[z] for z in zones if self.est.zone_avg.get(z)]
+        if not avgs:
+            return p, {}
+        avg = min(avgs)
+        floor = max(avg * (1 - self.cfg.rf_max_undercut), u * self.cfg.price_floor_markup)
+        cap = max(avg * (1 - self.cfg.rf_undercut), floor)
+        q = int(cap)
+        if q >= p:
+            return p, {}
+        if self.est.willing_for(sid, q, self.w.tick + 1, ratings) > avail:
+            fit = self._price_for_volume_max(sid, avail, ratings)
+            if fit is None:
+                return p, {}
+            q = max(q, fit)
+        if q >= p:
+            return p, {}
+        return q, dict(ours=round(ours, 3), target=round(target, 3), best_rival=round(max(rivals), 3),
+                       avg=round(avg, 1), mpc=p, price=q)
 
     # ------------------------------------------------------------------ helpers
     def _static_opt(self, u: float, R: float) -> int:
@@ -245,8 +290,16 @@ class PricingEngine:
         mode = "mpc"
         if cur is not None and cur < self.cfg.freeze_price:
             cur_v = next((v for v, c in scored if c == cur), None)
-            if cur_v is not None and best_v <= cur_v * (1 + self.cfg.price_change_min_gain) + 1e-9:
-                best_p, mode = cur, "mpc_hold"
+            if cur_v is not None:
+                if self.cfg.price_hold_ticks > 0:
+                    # hold only when the gain is worth less than a fraction of one tick's profit: the
+                    # relative rule on a whole-horizon value froze prices for most of the game
+                    per_tick = abs(cur_v) / max(1, remaining)
+                    hold = best_v - cur_v <= self.cfg.price_hold_ticks * per_tick + 1e-9
+                else:
+                    hold = best_v <= cur_v * (1 + self.cfg.price_change_min_gain) + 1e-9
+                if hold:
+                    best_p, mode = cur, "mpc_hold"
         if best_p >= self.cfg.freeze_price:
             mode = "mpc_freeze"
         self.last_choice[sid] = {"best": best_p, "value": best_v}

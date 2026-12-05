@@ -16,6 +16,7 @@ from .model import RuleParams
 from .pricing import PricingEngine
 from .state import World
 from .supply import SupplyPlanner
+from .timing import DeadlineRtt
 from .transport import RestClient, SseClient
 
 log = logging.getLogger("bot")
@@ -42,6 +43,9 @@ class Bot:
         self.api_key = api_key
         self.cfg_template = cfg
         self.rest = RestClient(server, api_key)
+        # the bid-request RTT is a property of the network path, so it is learned once and kept across games
+        self.rest.deadline_rtt = DeadlineRtt(cfg.am_alpha, cfg.am_beta, cfg.am_reserve_ms, cfg.am_reserve_max_ms,
+                                             cfg.am_reserve_decay_ms)
         self.events: "queue.Queue" = queue.Queue()
         self.sse = SseClient(server, api_key, self.events)
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -249,6 +253,8 @@ class Bot:
                 self._start_playing("last_round_closed")
 
     def _poll_state(self) -> None:
+        if self.auction.in_quiet_window():
+            return      # keep the connection pool and server quiet right before a deadline
         r = self.rest.get("/game/state", timeout=3.0)
         if not r.ok or not isinstance(r.data, dict):
             return

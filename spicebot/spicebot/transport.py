@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
+import random
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
 import requests
+
+from .timing import now_ms
 
 log = logging.getLogger("transport")
 
@@ -39,6 +43,21 @@ class RestClient:
         self._rtt: list[float] = []
         self._rtt_lock = threading.Lock()
         self.blocked_until = 0.0   # global backoff after 429 on general budget
+        # bids use one dedicated, kept-alive connection (a fresh TCP handshake per snipe costs a round trip
+        # exactly at the deadline)
+        self._bid_session: requests.Session | None = None
+        self._bid_lock = threading.Lock()
+        self._bid_req_lock = threading.Lock()   # requests.Session is not thread-safe
+        self.deadline_rtt = None   # timing.DeadlineRtt, set by the bot from its config
+        # SPICEBOT_FAKE_LATENCY="base_ms,jitter_ms,bid_extra_ms,timeout_prob" (tests only)
+        self.fake = None
+        raw = os.environ.get("SPICEBOT_FAKE_LATENCY")
+        if raw:
+            try:
+                b, j, x, p = (float(v) for v in raw.split(","))
+                self.fake = (b, j, x, p)
+            except ValueError:
+                log.warning("bad SPICEBOT_FAKE_LATENCY=%r (want base,jitter,bid_extra,timeout_prob)", raw)
 
     def _session(self) -> requests.Session:
         s = getattr(self._local, "s", None)
@@ -47,6 +66,25 @@ class RestClient:
             s.headers.update({"X-Api-Key": self.api_key, "Accept": "application/json"})
             self._local.s = s
         return s
+
+    def _bid_sess(self) -> requests.Session:
+        with self._bid_lock:
+            if self._bid_session is None:
+                s = requests.Session()
+                s.headers.update({"X-Api-Key": self.api_key, "Accept": "application/json"})
+                self._bid_session = s
+            return self._bid_session
+
+    def _fake_delay(self, is_bid: bool) -> bool:
+        """Sleep the configured fake latency; True if this bid should be 'lost'."""
+        if not self.fake:
+            return False
+        b, j, x, p = self.fake
+        d = b + random.uniform(0, j)
+        if is_bid:
+            d += x * random.uniform(0.5, 1.5)
+        time.sleep(d / 1000.0)
+        return is_bid and random.random() < p
 
     def record_rtt(self, ms: float) -> None:
         with self._rtt_lock:
@@ -65,15 +103,33 @@ class RestClient:
         wait = self.blocked_until - time.time()
         if wait > 0 and method != "POST_BID":
             time.sleep(min(wait, 2.0))
-        real_method = "POST" if method == "POST_BID" else method
+        is_bid = method == "POST_BID"
+        real_method = "POST" if is_bid else method
         t0 = time.perf_counter()
+        if self._fake_delay(is_bid):
+            time.sleep(timeout or self.timeout)
+            return ApiResult(status=0, data=None, error_code="NETWORK", message="fake loss",
+                             rtt_ms=(time.perf_counter() - t0) * 1000.0)
+        sess = self._bid_sess() if (is_bid or method == "GET_BIDCONN") else self._session()
+        if method == "GET_BIDCONN":
+            real_method = "GET"
+        lock_wait = 0.0
         try:
-            r = self._session().request(real_method, self.base + path,
-                                        json=body if body is not None else None,
-                                        timeout=timeout or self.timeout)
+            if sess is self._bid_session:
+                tw = time.perf_counter()
+                with self._bid_req_lock:
+                    lock_wait = time.perf_counter() - tw
+                    r = sess.request(real_method, self.base + path,
+                                     json=body if body is not None else None,
+                                     timeout=timeout or self.timeout)
+            else:
+                r = sess.request(real_method, self.base + path,
+                                 json=body if body is not None else None,
+                                 timeout=timeout or self.timeout)
         except requests.RequestException as e:
-            return ApiResult(status=0, data=None, error_code="NETWORK", message=str(e))
-        rtt = (time.perf_counter() - t0) * 1000.0
+            return ApiResult(status=0, data=None, error_code="NETWORK", message=str(e),
+                             rtt_ms=(time.perf_counter() - t0 - lock_wait) * 1000.0)
+        rtt = (time.perf_counter() - t0 - lock_wait) * 1000.0
         self.record_rtt(rtt)
         data: Any = None
         try:
@@ -117,6 +173,19 @@ class RestClient:
         return self.request("POST_BID", "/auction/bid", {"roundId": int(round_id), "amount": int(amount)},
                             timeout=timeout)
 
+    def warm_bid_connection(self, timeout: float = 2.0) -> float | None:
+        """Open/keep the bid connection alive with a cheap GET; returns its RTT in ms (None on error)."""
+        r = self.request("GET_BIDCONN", "/teams/me", timeout=timeout)
+        return r.rtt_ms if r.ok else None
+
+    def ping_bid(self, n: int) -> list[float]:
+        out = []
+        for _ in range(max(0, n)):
+            x = self.warm_bid_connection()
+            if x is not None:
+                out.append(x)
+        return out
+
 
 class SseClient(threading.Thread):
     """Reads the event stream and pushes (event, data, recv_epoch_ms) into a queue.
@@ -144,7 +213,7 @@ class SseClient(threading.Thread):
                         raise ConnectionError(f"status {r.status_code}")
                     self.connects += 1
                     backoff = 0.5
-                    self.out.put(("__connected__", None, time.time() * 1000.0))
+                    self.out.put(("__connected__", None, now_ms()))
                     event, data_lines = None, []
                     for raw in r.iter_lines(decode_unicode=True, chunk_size=1):
                         if self.stop_flag.is_set():
@@ -160,7 +229,7 @@ class SseClient(threading.Thread):
                                     data = json.loads(payload)
                                 except ValueError:
                                     data = payload
-                                self.out.put((event or "message", data, time.time() * 1000.0))
+                                self.out.put((event or "message", data, now_ms()))
                             event, data_lines = None, []
                             continue
                         if line.startswith(":"):
@@ -173,6 +242,6 @@ class SseClient(threading.Thread):
                 if self.stop_flag.is_set():
                     return
                 log.warning("SSE disconnected: %s", e)
-            self.out.put(("__disconnected__", None, time.time() * 1000.0))
+            self.out.put(("__disconnected__", None, now_ms()))
             time.sleep(backoff)
             backoff = min(8.0, backoff * 2)

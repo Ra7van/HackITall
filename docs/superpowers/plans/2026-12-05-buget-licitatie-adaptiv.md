@@ -331,3 +331,22 @@ Pornește-l pe 8081/8082 (comanda din `CLAUDE.md`, adaptată pentru macOS) și g
   git add -A spicebot/README.md strategie CLAUDE.md spicebot/spicebot/config.py
   git commit -m "Adaptive auction budget and timing: tournament results and defaults"
   ```
+
+---
+
+## Addendum (5 Dec 2026, seara): ce s-a implementat după analiza meciurilor
+
+Implementat pe branch-ul `adaptive-auction-timing`, totul în spatele unor flag-uri din `BotConfig` (implicit oprite până la validare). Pe lângă planul inițial, s-au adăugat recomandările din `strategie/04_ANALIZA_MECIURI_5DEC.md` §6:
+
+| Flag | Ce face | Fișiere |
+|---|---|---|
+| `clock_sync_v2` | ceas local monoton (`timing.now_ms`) + `ClockSync`: dreaptă de drift pe segmente, panta se păstrează după un salt de ceas. Repară bug-ul cu ofertele trimise cu ~1 s prea devreme (ceasul laptopului mergea cu ~3.5% mai încet și sărea cu ~1 s la ~30 s) | `timing.py`, `auction.py`, `transport.py` (SSE) |
+| `adaptive_budget` | cota din cash crește cu progresul licitației × calitatea outpostului × (1 + disperare); plafon pentru outposturi de top până la `ab_top_share` (70%) din cash-ul inițial, lăsând `reserve_min_frac` per outpost; urgența pornește la `ab_urgent_after` (75%) | `bidding.py`, `auction.py` |
+| `bargain_bids` | când sărim un outpost, tot punem o ofertă minimă (chilipir) dacă valoarea o justifică | `auction.py` |
+| `adaptive_margin` | avansul snipe-ului = srtt + k·rttvar + rezervă (RFC 6298), k crește cu disperarea, rezerva se dublează la ROUND_EXPIRED; conexiune dedicată și caldă pentru oferte (ping-uri înainte de termen); fără polling în ultima secundă; reîncercare la eroare de rețea. Cât timp nu s-a măsurat nicio ofertă reală, avansul nu scade sub formula veche | `timing.py`, `transport.py`, `auction.py`, `bot.py` |
+| `two_shot` | o ofertă devreme (pred + increment) și snipe-ul final, doar când e disperat / outpost de top | `auction.py` |
+| `opening_cash_floor_duration` | când banii nu ajung la deschidere, contracte mai scurte (minim N tick-uri, nu X/3) ca să avem mai mult stoc pe tick | `supply.py` |
+| `price_hold_ticks` | prețul se păstrează doar dacă câștigul e sub o fracțiune din profitul unui tick (regula veche, 1% din valoarea pe tot orizontul, îngheța prețurile) | `pricing.py` |
+| `rating_floor` | ținta de rating = cel mai bun rival din zonele noastre + `rf_delta` (max 5.0); sub țintă, prețul coboară la media zonei −8% (niciodată sub cost × markup sau mai jos decât permite stocul); se oprește în ultimele 10% din joc | `pricing.py` |
+
+Unelte: `tools/ping.py` (RTT către server cu cheia noastră, doar GET), `SPICEBOT_FAKE_LATENCY` pentru teste. Teste: `python -m unittest discover -s tests -t .` din `spicebot/`.

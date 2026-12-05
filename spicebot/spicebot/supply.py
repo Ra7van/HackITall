@@ -263,6 +263,10 @@ class SupplyPlanner:
             return sum(totals.values()) * unit * sum(ds) / len(ds)
 
         scale = min(1.0, avail / cost_of(durations)) if cost_of(durations) > 0 else 1.0
+        if scale < 1.0 and self.cfg.opening_cash_floor_duration > 0:
+            # cash-limited: a lower floor keeps the per-tick supply up (short contracts are reordered by the
+            # ladder later); still at least ladder_min_duration because of the one-tick activation lag
+            d_floor = min(X, max(self.cfg.ladder_min_duration, int(self.cfg.opening_cash_floor_duration)))
         if scale < 1.0:
             # shorter contracts first (down to the floor), then less supply
             dscale = max(d_floor / max(durations), scale)

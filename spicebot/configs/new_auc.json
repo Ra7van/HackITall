@@ -1,0 +1,7 @@
+{
+  "clock_sync_v2": true,
+  "adaptive_budget": true,
+  "bargain_bids": true,
+  "adaptive_margin": true,
+  "two_shot": true
+}

@@ -132,6 +132,40 @@ class SnipeTest(unittest.TestCase):
         eng.w.open_rounds = {1: {"endsAtEpochMs": now + 5000}}
         self.assertFalse(eng.in_quiet_window())
 
+    def test_missed_snipe_is_logged_and_widens_lead(self):
+        rest = FakeRest(rtt=20.0)
+        eng = make(rest, clock_sync_v2=True, adaptive_margin=True, clock_drift_v3=True)
+        logged = []
+        eng.jlog = lambda kind, **kw: logged.append((kind, kw))
+        rest.deadline_rtt.on_bid(20.0, expired=False)
+        before = rest.deadline_rtt.reserve
+        plan = RoundPlan(round_id=7, store_id=1, ends_at=rest.server_ms() + 400.0, cap=500, amount=120)
+
+        def close_early():                       # the round closes before our (mis-timed) wake-up
+            time.sleep(0.05)
+            with eng.lock:
+                eng.round_state[7] = {"status": "CLOSED"}
+            plan.done = True
+        th = threading.Thread(target=close_early)
+        th.start()
+        eng._snipe(plan)
+        th.join()
+        self.assertEqual(rest.arrivals, [])
+        kinds = [k for k, _ in logged]
+        self.assertIn("snipe_missed", kinds)
+        self.assertEqual(eng.snipes_missed, 1)
+        self.assertGreater(rest.deadline_rtt.reserve, before)
+
+    def test_missed_snipe_does_not_touch_lead_when_flag_off(self):
+        rest = FakeRest(rtt=20.0)
+        eng = make(rest, clock_sync_v2=True, adaptive_margin=True, clock_drift_v3=False)
+        before = rest.deadline_rtt.reserve
+        plan = RoundPlan(round_id=8, store_id=1, ends_at=rest.server_ms() + 300.0, cap=500, amount=120)
+        plan.done = True
+        eng._snipe(plan)
+        self.assertEqual(rest.deadline_rtt.reserve, before)
+        self.assertEqual(eng.snipes_missed, 1)        # still logged: silent misses hid the game-15 bug
+
 
 if __name__ == "__main__":
     unittest.main()

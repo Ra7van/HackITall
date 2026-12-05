@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -29,6 +30,9 @@ class RoundPlan:
     pred: int = 0                    # predicted best rival bid
     two_shot: bool = False
     bargain: bool = False
+    v2: bool = False                 # amount_v2: the amount is set at the snipe from the visible high
+    m: float = 0.0                   # ... as high * (1 + m)
+    floor: int = 0                   # ... and at least this when nobody has bid yet
 
 
 @dataclass
@@ -58,7 +62,10 @@ class AuctionEngine:
         self.memory_path: str | None = None
         self.rival_fracs: dict[str, list[float]] = {}   # observed bid / balance per rival team (persisted)
         self.round_balances: dict[int, dict[str, int]] = {}
-        self.clock = ClockSync()
+        self.clock = ClockSync(drift_aware=bool(getattr(cfg, "clock_drift_v3", False)))
+        self.snipes_missed = 0
+        self.round_hist: dict[int, list[tuple[float, int, str | None]]] = {}   # (recv, high, leader) per round
+        self.late_jumps: list[float] = []          # final / visible-at-snipe-time - 1 (persisted)
         self.lost_bids = 0            # rounds lost in a row in which we sent a bid (reset on a win)
 
     # ------------------------------------------------------------------ persistent memory
@@ -74,7 +81,10 @@ class AuctionEngine:
         except (OSError, ValueError):
             return
         self.rival_fracs = {k: list(v)[-60:] for k, v in (m.get("rival_fracs") or {}).items()}
+        self.late_jumps = [float(x) for x in (m.get("late_jumps") or []) if isinstance(x, (int, float))][-200:]
         if self.cfg.learn_across_games:
+            if self.cfg.clock_drift_v3 and isinstance(m.get("clock_slope"), (int, float)):
+                self.clock.seed_slope(float(m["clock_slope"]))
             if m.get("snipe_margin_ms"):
                 # learning only ever widens the margin; never go below the configured default
                 self.cfg.snipe_margin_ms = max(self.cfg.snipe_margin_ms, float(m["snipe_margin_ms"]))
@@ -91,8 +101,12 @@ class AuctionEngine:
         os.makedirs(os.path.dirname(self.memory_path) or ".", exist_ok=True)
         tmp = self.memory_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"rival_fracs": self.rival_fracs, "snipe_margin_ms": self.cfg.snipe_margin_ms,
-                       "bid_aggressiveness": self.cfg.bid_aggressiveness}, f)
+            data = {"rival_fracs": self.rival_fracs, "snipe_margin_ms": self.cfg.snipe_margin_ms,
+                    "bid_aggressiveness": self.cfg.bid_aggressiveness}
+            if self.cfg.clock_drift_v3:
+                data["clock_slope"] = round(self.clock.slope, 6)
+            data.update(self._extra_memory())
+            json.dump(data, f)
         os.replace(tmp, self.memory_path)
 
     def _observe_bid(self, rid: int, leader: str | None, amount: int) -> None:
@@ -479,15 +493,25 @@ class AuctionEngine:
             else:
                 amount = max(min_bid, min(cap, pred + self.cfg.bid_increment))
         two = bool(self.cfg.two_shot and (must or d >= self.cfg.two_shot_desp or q >= self.cfg.ab_top_quality))
+        v2 = bool(self.cfg.amount_v2)
+        m_amt, floor = 0.0, 0
+        if v2:
+            # the amount is decided at the snipe from the visible high; losing a store we need costs far more
+            # than overpaying, so must-win and top stores get a wider markup and a floor for empty rounds
+            m_amt = self.amount_margin()
+            if must or q >= self.cfg.ab_top_quality:
+                m_amt = min(self.cfg.amount_m_max, m_amt * self.cfg.amount_must_mult)
+                floor = int(cap * self.cfg.amount_must_floor)
+            amount = min_bid
         plan = RoundPlan(round_id=rid, store_id=sid, ends_at=float(ev["endsAtEpochMs"]), cap=cap, amount=amount,
                          reason=f"v={my_v:.0f} alt={alt:.0f} ratio={ratio:.2f} need={need} must={must} scar={scarcity:.2f}",
-                         d=d, pred=int(pred or 0), two_shot=two)
+                         d=d, pred=int(pred or 0), two_shot=two, v2=v2, m=m_amt, floor=floor)
         self.jlog("auction_plan", round=rid, store=sid, cap=cap, amount=amount, value=my_v, alt=alt, arb=round(arb, 3),
                   pred_rival=pred,
                   ratio=ratio, need=need, must=must, scarcity=scarcity, rival_max=rival_max, free=free,
                   progress=round(progress, 3), q=round(q, 3), d=round(d, 3),
                   share=round(share, 3) if share is not None else None, top=top, lost_bids=self.lost_bids,
-                  two_shot=two)
+                  two_shot=two, v2=v2, m=round(m_amt, 3), floor=floor)
         return plan
 
     def _bargain_plan(self, ev, rid, sid, free, balance, need, progress, q, d, ratio, my_v, alt) -> RoundPlan | None:
@@ -540,6 +564,8 @@ class AuctionEngine:
         with self.lock:
             self.round_state[rid] = ev
         if status == "OPEN":
+            self.round_hist.setdefault(rid, []).append((recv_ms, int(ev.get("currentHighBid") or 0),
+                                                        ev.get("currentLeader")))
             self.w.open_rounds[rid] = ev
             if prev is None:
                 self.mem.rounds_seen += 1
@@ -573,6 +599,7 @@ class AuctionEngine:
             self.mem.closes.append({"round": rid, "store": ev.get("storeName"), "price": ev.get("currentHighBid"),
                                     "winner": ev.get("currentLeader"), "outcome": ev.get("winOutcome")})
             self._observe_bid(rid, ev.get("currentLeader"), int(ev.get("currentHighBid") or 0))
+            self._record_jump(rid, ev)
             plan = self.plans.get(rid)
             if plan:
                 plan.done = True
@@ -629,7 +656,10 @@ class AuctionEngine:
     def _sleep_until_server(self, server_ms: float) -> None:
         """Sleep until the given server time; the offset is re-read while waiting (clock drift)."""
         while True:
-            d = server_ms + self.server_offset() - now_ms()
+            now = now_ms()
+            d = server_ms + self.server_offset() - now
+            if self.cfg.clock_drift_v3 and self.cfg.clock_sync_v2:
+                d -= self.clock.uncertainty(now)
             if d <= 0:
                 return
             if d > 30:
@@ -655,6 +685,62 @@ class AuctionEngine:
                   rtt=round(r.rtt_ms, 1), lead_ms=round(lead, 1) if lead is not None else None,
                   left_ms=round(plan.ends_at - self.server_now(), 1), first_shot=not learn, **extra)
         return r
+
+    def _on_snipe_missed(self, plan: RoundPlan, lead: float) -> None:
+        """We woke up for the snipe after the round had closed: say so (it used to be silent) and widen the
+        send lead, as for an expired bid."""
+        self.snipes_missed += 1
+        dr = getattr(self.rest, "deadline_rtt", None)
+        if self.cfg.clock_drift_v3 and dr is not None:
+            dr.on_bid(0.0, expired=True)
+        self.jlog("snipe_missed", round=plan.round_id, cap=plan.cap, amount=plan.amount, lead_ms=round(lead, 1),
+                  late_ms=round(self.server_now() - plan.ends_at, 1), slope=round(self.clock.slope, 5),
+                  resets=self.clock.resets, reserve=round(dr.reserve, 1) if dr is not None else None)
+
+    def _extra_memory(self) -> dict:
+        return {"late_jumps": [round(x, 4) for x in self.late_jumps[-200:]]}
+
+    # ------------------------------------------------------------------ amount v2
+    def seen_window_ms(self) -> float:
+        """Bids placed this close to the deadline are invisible when our snipe leaves: the server broadcasts
+        bid changes once per poll, and the snipe leaves a little before the end."""
+        return float(self.s.get("pollIntervalMs", 250)) + self.cfg.snipe_min_lead_ms
+
+    def amount_margin(self) -> float:
+        """Markup over the visible high: the amount_q quantile of how much later bids raised the visible high
+        (0 when nobody did), learned on this server; a prior until there are enough rounds."""
+        xs = sorted(self.late_jumps)
+        if len(xs) < self.cfg.amount_min_obs:
+            m = self.cfg.amount_m_prior
+        else:
+            m = xs[min(len(xs) - 1, int(self.cfg.amount_q * (len(xs) - 1)))]
+        return max(self.cfg.amount_m_min, min(self.cfg.amount_m_max, m))
+
+    def _record_jump(self, rid: int, ev: dict) -> None:
+        final = int(ev.get("currentHighBid") or 0)
+        winner = ev.get("currentLeader")
+        hist = self.round_hist.pop(rid, [])
+        if final <= 0 or not winner or winner == self.w.team_name:
+            return        # our own winning bid says nothing about rivals' late bids
+        ends_local = float(ev.get("endsAtEpochMs") or 0) + self.server_offset()
+        cut = ends_local - self.seen_window_ms()
+        seen = max((h for t, h, who in hist if t <= cut and who != self.w.team_name), default=0)
+        if seen > 0:
+            self.late_jumps.append(max(0.0, final / seen - 1.0))
+            del self.late_jumps[:-200]
+
+    def snipe_amount(self, plan: RoundPlan, high: int) -> int:
+        """amount_v2: beat the visible high by the learned late-bid markup (a sealed-bid against the bids we
+        cannot see), never below high + increment, never above the cap."""
+        inc = self.cfg.bid_increment
+        if high > 0:
+            x = max(high + inc, int(math.ceil(high * (1.0 + plan.m))))
+        else:
+            x = max(int(self.s.get("minBid", 1)), plan.floor)
+        x = max(x, plan.amount)                 # plan.amount becomes the cap after a BID_TOO_LOW retry
+        if x > plan.cap and high + inc <= plan.cap:
+            x = plan.cap
+        return x
 
     def _snipe(self, plan: RoundPlan) -> None:
         try:
@@ -683,16 +769,16 @@ class AuctionEngine:
                 lead = self._send_lead_ms(plan)
             self._sleep_until_server(plan.ends_at - lead)
             for attempt in range(3):
-                if plan.done:
-                    return
                 with self.lock:
                     st = self.round_state.get(plan.round_id, {})
-                if st.get("status") == "CLOSED":
+                if plan.done or st.get("status") == "CLOSED":
+                    if attempt == 0:
+                        self._on_snipe_missed(plan, lead)
                     return
                 if st.get("currentLeader") == self.w.team_name:
                     return
                 high = int(st.get("currentHighBid") or 0)
-                amount = max(plan.amount, high + inc)
+                amount = self.snipe_amount(plan, high) if plan.v2 else max(plan.amount, high + inc)
                 if amount > plan.cap:
                     self.jlog("bid_skip_over_cap", round=plan.round_id, high=high, cap=plan.cap)
                     return

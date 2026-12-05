@@ -260,6 +260,7 @@ class Bot:
             return
         key = (r.data.get("gameName"), r.data.get("mapId"))
         phase = r.data.get("phase")
+        self._maybe_refresh_stream(phase, key)
         if (self.game_key and key != self.game_key and phase in ("LOBBY", "AUCTION")) or \
                 (self.world.phase in ("FINISHED", "PLAYING") and phase == "LOBBY"):
             log.info("new game detected: %s -> %s", self.game_key, key)
@@ -277,6 +278,24 @@ class Bot:
         if phase == "PLAYING" and not self.playing_started:
             self.world.apply_game_state(r.data)
             self._start_playing("poll")
+
+    def _maybe_refresh_stream(self, phase, key) -> None:
+        """Renew the stream once per finished game, and in a lobby when the stream is old enough that the
+        server's lifetime limit could end it during the coming auction."""
+        if not self.cfg.sse_refresh or self.sse.connected_at is None:
+            return
+        done = getattr(self, "_sse_refreshed", set())
+        self._sse_refreshed = done
+        tag = None
+        if phase == "FINISHED" and self.sse.age_s() > 30.0:
+            tag = ("FINISHED", key)
+        elif phase == "LOBBY" and self.sse.age_s() > self.cfg.sse_refresh_lobby_age_s:
+            tag = ("LOBBY", key, int(self.sse.connected_at))
+        if tag is None or tag in done:
+            return
+        done.add(tag)
+        self.jlog("sse_refresh", phase=phase, age_s=round(self.sse.age_s(), 1))
+        self.sse.refresh()
 
     # ------------------------------------------------------------------ playing
     def _set_price(self, sid: int, price: int) -> None:

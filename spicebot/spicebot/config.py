@@ -42,6 +42,19 @@ class BotConfig:
     denial_weight: float = 0.3               # value of blocking a rival's zone monopoly (customer-equivalents per pop)
     weak_cash_weight: float = 0.85           # weight of a cash-poor rival's store in zone shares (<1 = weaker competitor)
     multizone_priority: float = 0.0          # >0: until we own a store serving 2+ zones, such stores are worth (1+x) times more
+    # amount v2 (6 Dec 2026, from game 15): the old amount was 'expected best rival bid + 1' with a rival bid
+    # that did not depend on the store (~70% of cash on every store), so we always bid the whole cap (55.8k for
+    # a store whose best rival bid was 4k). v2 bids the visible high at snipe time plus a markup learned from
+    # how much bids we cannot see (last poll + lead) raised it. On 154 recorded rounds: same 90% coverage as
+    # the old amount, overpay 13% instead of 44% of the starting cash
+    amount_v2: bool = False
+    amount_q: float = 0.9                    # quantile of observed late raises used as the markup
+    amount_m_prior: float = 0.3              # markup before amount_min_obs rounds were observed (data: q90 0.36)
+    amount_m_min: float = 0.1
+    amount_m_max: float = 1.0
+    amount_min_obs: int = 8
+    amount_must_mult: float = 2.0            # wider markup on must-win and top stores
+    amount_must_floor: float = 0.3           # ... and at least this share of the cap when nobody has bid
     # valuation v2 (off = previous valuation)
     valuation_v2: bool = True                # best mean in two robustness suites (with share_exponent 0.5 + shelf cap)
     share_exponent: float = 0.5              # zone share = (ours/total)**exp; <1 leans toward the whole zone (we win ratings)
@@ -59,6 +72,10 @@ class BotConfig:
     # deadline clock: monotonic local clock + drift-aware server-offset tracking (a laptop clock drifted
     # ~4% and stepped every ~30 s, so the old minimum-offset estimate sent every bid ~1 s early)
     clock_sync_v2: bool = True
+    # 6 Dec 2026, from game 15: the server clock runs ~5% fast with a ~1.5 s step back every ~30 s. The v2 fit
+    # reset on every round and never learned that drift, so 2 of 3 snipes woke after the close. v3: only an
+    # upward jump restarts the fit, the drift is learned (and kept per server), a missed snipe is logged
+    clock_drift_v3: bool = False
     # adaptive budget: the cap grows with auction progress, store quality and desperation
     adaptive_budget: bool = False            # off: spent 84-88k at the auction vs 35-72k without, lower score (6 Dec test)
     ab_share_start_first: float = 0.35       # share of free cash at progress 0 when we still need 2 stores
@@ -139,6 +156,10 @@ class BotConfig:
 
     # ---- ops ----
     decision_timeout_ms: int = 350
+    # renew the event stream between games (FINISHED) or in a long lobby, so the server's fixed stream lifetime
+    # (30 min by default) never ends it during an auction, where a reconnect gap can swallow a round's opening
+    sse_refresh: bool = False
+    sse_refresh_lobby_age_s: float = 1200.0     # in LOBBY, renew only a stream at least this old
 
     @classmethod
     def load(cls, path: str | None) -> "BotConfig":

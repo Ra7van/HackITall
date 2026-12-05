@@ -199,6 +199,23 @@ class SseClient(threading.Thread):
         self.stop_flag = threading.Event()
         self.last_event_at = time.time()
         self.connects = 0
+        self.connected_at: float | None = None     # time.time() of the current connection
+        self._resp = None
+        self._refresh = threading.Event()
+
+    def age_s(self) -> float:
+        return (time.time() - self.connected_at) if self.connected_at else 0.0
+
+    def refresh(self) -> None:
+        """Drop the stream and reconnect at once (the server ends every stream after a fixed lifetime, 30 min
+        by default; renewing it at a quiet moment keeps that expiry out of the auction)."""
+        self._refresh.set()
+        r = self._resp
+        if r is not None:
+            try:
+                r.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def run(self) -> None:
         backoff = 0.5
@@ -213,6 +230,8 @@ class SseClient(threading.Thread):
                         raise ConnectionError(f"status {r.status_code}")
                     self.connects += 1
                     backoff = 0.5
+                    self._resp = r
+                    self.connected_at = time.time()
                     self.out.put(("__connected__", None, now_ms()))
                     event, data_lines = None, []
                     for raw in r.iter_lines(decode_unicode=True, chunk_size=1):
@@ -241,7 +260,14 @@ class SseClient(threading.Thread):
             except Exception as e:  # noqa: BLE001 - reconnect on anything
                 if self.stop_flag.is_set():
                     return
-                log.warning("SSE disconnected: %s", e)
+                if not self._refresh.is_set():
+                    log.warning("SSE disconnected: %s", e)
+            self._resp = None
+            self.connected_at = None
             self.out.put(("__disconnected__", None, now_ms()))
+            if self._refresh.is_set():
+                self._refresh.clear()
+                time.sleep(0.05)
+                continue
             time.sleep(backoff)
             backoff = min(8.0, backoff * 2)

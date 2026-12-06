@@ -31,7 +31,7 @@ def log(msg: str) -> None:
 
 def start_bot(server: str, team: str, log_dir: str, label: str) -> subprocess.Popen:
     out = open(os.path.join(log_dir, f"proc_{label}.log"), "w")
-    return subprocess.Popen([sys.executable, "-u", "-m", "spicebot", "--server", server, "--api-key", KEYS[team],
+    return subprocess.Popen([sys.executable, "-u", "-m", "spicebot", "--server", server, f"--api-key={KEYS[team]}",
                              "--log-dir", log_dir, "--label", label], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
 
 

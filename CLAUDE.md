@@ -69,8 +69,10 @@ Extra local test teams (iota…mu) are created by us; their keys are in `spicebo
 
 ```powershell
 cd spicebot
-python -u -m spicebot --server <URL> --api-key <KEY> --label <name>
+python -u -m spicebot --server <URL> --api-key=<KEY> --label <name>
 ```
+
+- Always write `--api-key=<KEY>` with `=`: a key that starts with `-` is otherwise read as an option and the bot exits at once (this silently disabled Team Tau in all 40 matches of campaign night1).
 
 - The default `BotConfig` (`spicebot/spicebot/config.py`) **is** the tuned competition config; `--config` only for experiments.
 - One process per key. The bot handles LOBBY → AUCTION → PLAYING → FINISHED and **consecutive games** by itself; keep it running between rounds.

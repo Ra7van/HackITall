@@ -114,7 +114,7 @@ def cmd_run(args) -> None:
     url = server_url(args)
     for name, v in bots.items():
         out = open(os.path.join(log_dir, f"{name.replace(' ', '_')}.out"), "w")
-        cmd = [sys.executable, "-u", "-m", "spicebot", "--server", url, "--api-key", v["key"],
+        cmd = [sys.executable, "-u", "-m", "spicebot", "--server", url, f"--api-key={v['key']}",
                "--log-dir", log_dir, "--label", name.replace(" ", "_")]
         if args.config:
             cmd += ["--config", os.path.abspath(args.config)]

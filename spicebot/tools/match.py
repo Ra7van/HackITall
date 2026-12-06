@@ -95,7 +95,7 @@ def main() -> None:
         if kind == "ext":
             continue   # already running elsewhere (persistent bot)
         if kind.startswith("spice"):
-            cmd = [sys.executable, "-u", "-m", "spicebot", "--server", a.server, "--api-key", key,
+            cmd = [sys.executable, "-u", "-m", "spicebot", "--server", a.server, f"--api-key={key}",
                    "--log-dir", a.log_dir, "--label", team]
             if "@" in kind:
                 cmd += ["--config", kind.split("@", 1)[1]]
@@ -103,12 +103,12 @@ def main() -> None:
             # rival-<mode>[@params.json]  (tools/rivals.py)
             mode, _, pfile = kind[len("rival-"):].partition("@")
             cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "rivals.py"), "--server", a.server,
-                   "--api-key", key, "--mode", mode]
+                   f"--api-key={key}", "--mode", mode]
             if pfile:
                 cmd += ["--params", open(pfile, encoding="utf-8").read()]
         else:
             cmd = [sys.executable, "-u", os.path.join(ROOT, "tools", "archetype.py"), "--server", a.server,
-                   "--api-key", key, "--mode", kind]
+                   f"--api-key={key}", "--mode", kind]
         procs.append(subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT))
     time.sleep(a.start_delay)
     st, res = admin(a.server, a.secret, "POST", f"/admin/game/{gid}/start-auction")

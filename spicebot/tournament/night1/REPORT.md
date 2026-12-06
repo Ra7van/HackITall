@@ -2,14 +2,14 @@
 
 | variant | n | rel score | rel (skew) | rel (no skew) | avg rank / 20 | best of ours | beat every rival | stores | auction spend | stockouts | waste | missed snipes | lost below cap | verify PROBLEMA |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| BUDGET | 40 | 1.062 | 0.969 | 1.154 | 3.3 | 25% | 92% | 1.97 | 78706 | 23.9 | 557 | 0.39 | 0.21 | 0.17 |
-| CLOCK | 40 | 1.007 | 0.939 | 1.074 | 3.8 | 15% | 90% | 2.00 | 63166 | 14.0 | 423 | 0.00 | 0.16 | 0.12 |
-| AMT | 40 | 1.006 | 1.101 | 0.911 | 4.0 | 15% | 90% | 2.00 | 60136 | 14.3 | 514 | 0.08 | 0.63 | 0.15 |
-| RATING | 40 | 1.000 | 1.028 | 0.971 | 4.2 | 15% | 88% | 2.00 | 62940 | 31.3 | 774 | 0.42 | 0.24 | 0.12 |
-| ALL | 40 | 0.979 | 0.942 | 1.016 | 4.2 | 10% | 85% | 1.95 | 76460 | 47.1 | 1007 | 0.00 | 0.87 | 0.15 |
-| BASE | 40 | 0.947 | 1.021 | 0.873 | 4.4 | 20% | 85% | 2.00 | 62415 | 13.5 | 492 | 0.47 | 0.29 | 0.12 |
+| BUDGET | 38 | 1.065 | 1.035 | 1.092 | 2.9 | 26% | 97% | 1.97 | 78706 | 23.9 | 557 | 0.39 | 0.21 | 0.18 |
+| CLOCK | 38 | 1.009 | 0.994 | 1.022 | 3.2 | 16% | 95% | 2.00 | 63166 | 14.0 | 423 | 0.00 | 0.16 | 0.13 |
+| AMT | 38 | 1.007 | 1.043 | 0.967 | 3.4 | 16% | 95% | 2.00 | 60136 | 14.3 | 514 | 0.08 | 0.63 | 0.16 |
+| RATING | 38 | 1.000 | 0.974 | 1.029 | 3.5 | 16% | 92% | 2.00 | 62940 | 31.3 | 774 | 0.42 | 0.24 | 0.13 |
+| ALL | 38 | 0.977 | 0.996 | 0.960 | 3.8 | 11% | 89% | 1.95 | 76460 | 47.1 | 1007 | 0.00 | 0.87 | 0.16 |
+| BASE | 38 | 0.942 | 0.960 | 0.922 | 3.9 | 21% | 89% | 2.00 | 62415 | 13.5 | 492 | 0.47 | 0.29 | 0.13 |
 
-Best rival team / mean of ours: 0.468 (over 40 matches)
+Best rival team / mean of ours: 0.447 (over 40 matches)
 
 ## Per match: what went wrong
 
@@ -59,7 +59,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - AMT #3 2228k, stores: Outpost 106 (35k), Outpost 100 (27k); waste 541 units
 - CLOCK #4 2216k, stores: Outpost 97 (30k), Outpost 87 (34k); no problems
 - RATING #5 1574k, stores: Outpost 104 (31k), Outpost 79 (22k); waste 1011 units
-- BUDGET #13 100k, stores: none; no problems
+- BUDGET: did not run (no decision log), excluded from the stats
 
 ### Match 6 (map 2): winner BUDGET 1754k
 - BUDGET #1 1754k, stores: Outpost 05 (55k), Outpost 12 (21k); no problems verify PROBLEMA: ['Timp de decizie']
@@ -67,7 +67,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - ALL #3 975k, stores: Outpost 04 (44k), Outpost 03 (26k); no problems
 - CLOCK #4 941k, stores: Outpost 27 (36k), Outpost 20 (22k); no problems
 - AMT #5 754k, stores: Outpost 08 (27k), Outpost 32 (30k); no problems verify PROBLEMA: ['Timp de decizie']
-- BASE #15 100k, stores: none; no problems
+- BASE: did not run (no decision log), excluded from the stats
 
 ### Match 7 (map 3, clock skew): winner BUDGET 3074k
 - BUDGET #1 3074k, stores: Outpost 48 (68k), Outpost 71 (10k); 1 missed snipes; lost 3 rounds below our cap (bid too low or too late); stockouts 23 store-ticks; waste 665 units
@@ -107,7 +107,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - BASE #3 1959k, stores: Outpost 85 (43k), Outpost 100 (21k); 1 missed snipes; stockouts 36 store-ticks; waste 1099 units verify PROBLEMA: ['Timp de decizie']
 - BUDGET #4 1738k, stores: Outpost 84 (80k); only 1 store; 1 missed snipes; stockouts 51 store-ticks; waste 1340 units verify PROBLEMA: ['Timp de decizie']
 - AMT #5 1624k, stores: Outpost 111 (49k), Outpost 81 (15k); 1 missed snipes; waste 735 units verify PROBLEMA: ['Timp de decizie']
-- ALL #14 100k, stores: none; no problems
+- ALL: did not run (no decision log), excluded from the stats
 
 ### Match 12 (map 2): winner CLOCK 1584k
 - CLOCK #1 1584k, stores: Outpost 05 (43k), Outpost 02 (18k); no problems
@@ -115,7 +115,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - BUDGET #3 1038k, stores: Outpost 23 (6k), Outpost 12 (70k); no problems
 - RATING #4 1029k, stores: Outpost 37 (42k), Outpost 36 (22k); waste 557 units
 - BASE #5 955k, stores: Outpost 39 (6k), Outpost 28 (57k); lost 1 rounds below our cap (bid too low or too late)
-- AMT #18 100k, stores: none; no problems
+- AMT: did not run (no decision log), excluded from the stats
 
 ### Match 13 (map 3, clock skew): winner ALL 4499k
 - ALL #1 4499k, stores: Outpost 69 (68k), Outpost 54 (12k); stockouts 95 store-ticks; waste 1196 units
@@ -163,7 +163,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - AMT #3 1020k, stores: Outpost 28 (34k), Outpost 25 (28k); no problems
 - CLOCK #4 973k, stores: Outpost 18 (26k), Outpost 32 (28k); no problems
 - BASE #5 921k, stores: Outpost 08 (25k), Outpost 31 (35k); no problems
-- RATING #19 100k, stores: none; no problems
+- RATING: did not run (no decision log), excluded from the stats
 
 ### Match 19 (map 3, clock skew): winner BASE 3941k
 - BASE #1 3941k, stores: Outpost 69 (48k), Outpost 68 (16k); 1 missed snipes; lost 1 rounds below our cap (bid too low or too late); stockouts 17 store-ticks; waste 2058 units
@@ -171,7 +171,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - RATING #3 1944k, stores: Outpost 51 (33k), Outpost 57 (25k); 1 missed snipes
 - AMT #4 1846k, stores: Outpost 3 (33k), Outpost 62 (11k); no problems
 - BUDGET #5 1798k, stores: Outpost 52 (44k), Outpost 4 (33k); 1 missed snipes; lost 1 rounds below our cap (bid too low or too late); stockouts 16 store-ticks
-- CLOCK #12 100k, stores: none; no problems
+- CLOCK: did not run (no decision log), excluded from the stats
 
 ### Match 20 (map 4): winner CLOCK 2620k
 - CLOCK #1 2620k, stores: Outpost 95 (42k), Outpost 109 (22k); stockouts 22 store-ticks; waste 1581 units
@@ -219,7 +219,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - BASE #3 2531k, stores: Outpost 53 (40k), Outpost 65 (19k); 1 missed snipes; lost 1 rounds below our cap (bid too low or too late)
 - ALL #4 2471k, stores: Outpost 48 (60k), Outpost 57 (12k); lost 1 rounds below our cap (bid too low or too late); stockouts 35 store-ticks; waste 683 units
 - RATING #5 2345k, stores: Outpost 47 (39k), Outpost 62 (25k); 1 missed snipes; stockouts 23 store-ticks
-- BUDGET #10 100k, stores: none; no problems
+- BUDGET: did not run (no decision log), excluded from the stats
 
 ### Match 26 (map 4): winner RATING 2526k
 - RATING #1 2526k, stores: Outpost 80 (51k), Outpost 81 (12k); stockouts 109 store-ticks; waste 894 units
@@ -227,7 +227,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - AMT #3 1899k, stores: Outpost 108 (27k), Outpost 88 (28k); no problems
 - BUDGET #4 1875k, stores: Outpost 106 (68k), Outpost 100 (11k); stockouts 18 store-ticks
 - CLOCK #5 1412k, stores: Outpost 97 (31k), Outpost 78 (33k); no problems
-- BASE #12 100k, stores: none; no problems
+- BASE: did not run (no decision log), excluded from the stats
 
 ### Match 27 (map 2, clock skew): winner AMT 1591k
 - AMT #1 1591k, stores: Outpost 25 (6k), Outpost 35 (58k); 1 missed snipes
@@ -267,7 +267,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - BASE #3 2887k, stores: Outpost 6 (48k), Outpost 60 (12k); no problems
 - CLOCK #4 2469k, stores: Outpost 53 (40k), Outpost 54 (23k); no problems
 - RATING #5 2260k, stores: Outpost 59 (36k), Outpost 66 (28k); stockouts 16 store-ticks
-- ALL #11 100k, stores: none; no problems
+- ALL: did not run (no decision log), excluded from the stats
 
 ### Match 32 (map 4): winner BUDGET 2681k
 - BUDGET #1 2681k, stores: Outpost 104 (27k), Outpost 111 (52k); waste 1404 units
@@ -275,7 +275,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - CLOCK #3 2508k, stores: Outpost 109 (45k), Outpost 81 (19k); stockouts 60 store-ticks; waste 1189 units
 - BASE #4 2508k, stores: Outpost 96 (36k), Outpost 92 (28k); waste 1601 units
 - RATING #5 1856k, stores: Outpost 108 (27k), Outpost 95 (37k); stockouts 21 store-ticks; waste 1365 units
-- AMT #12 100k, stores: none; no problems
+- AMT: did not run (no decision log), excluded from the stats
 
 ### Match 33 (map 2, clock skew): winner AMT 1322k
 - AMT #1 1322k, stores: Outpost 40 (48k), Outpost 26 (11k); lost 1 rounds below our cap (bid too low or too late); waste 695 units
@@ -323,7 +323,7 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - AMT #3 2212k, stores: Outpost 103 (12k), Outpost 106 (47k); lost 2 rounds below our cap (bid too low or too late)
 - CLOCK #4 1714k, stores: Outpost 104 (31k), Outpost 98 (28k); no problems
 - ALL #5 1516k, stores: Outpost 80 (80k); only 1 store; stockouts 60 store-ticks; waste 1423 units
-- RATING #14 100k, stores: none; no problems
+- RATING: did not run (no decision log), excluded from the stats
 
 ### Match 39 (map 2, clock skew): winner RATING 1352k
 - RATING #1 1352k, stores: Outpost 37 (43k), Outpost 20 (16k); 1 missed snipes
@@ -331,5 +331,5 @@ Best rival team / mean of ours: 0.468 (over 40 matches)
 - AMT #3 1114k, stores: Outpost 11 (37k), Outpost 18 (20k); no problems
 - ALL #4 1027k, stores: Outpost 10 (34k), Outpost 17 (45k); no problems verify PROBLEMA: ['Timp de decizie']
 - BASE #5 915k, stores: Outpost 30 (37k), Outpost 15 (22k); 1 missed snipes
-- CLOCK #17 100k, stores: none; no problems
+- CLOCK: did not run (no decision log), excluded from the stats
 

@@ -179,13 +179,16 @@ def report(res_path: str) -> None:
         vm = r["variants"]
         scores = {e["teamName"]: e["score"] for e in r["lb"]}
         order = sorted(scores, key=lambda t: -scores[t])
-        ours = [scores[t] for t in vm if t in scores]
+        # a variant with no decision log never ran (e.g. a key starting with '-' before the --api-key= fix):
+        # leave it out instead of counting its untouched starting cash as a result
+        live = [t for t in vm if t in scores and t in r["diag"]]
+        ours = [scores[t] for t in live]
         mean = statistics.mean(ours) if ours else 1
         rivals = [s for t, s in scores.items() if t not in vm]
         if rivals:
             best_rival.append(max(rivals) / mean)
         for team, v in vm.items():
-            if team not in scores:
+            if team not in live:
                 continue
             p = per.setdefault(v, {})
             p.setdefault("rel", []).append(scores[team] / mean)
@@ -225,6 +228,9 @@ def report(res_path: str) -> None:
         lines.append(f"### Match {r['match']} (map {r['map_id']}{', clock skew' if r.get('skew') else ''}): "
                      f"winner {vm.get(top, top)} {scores[top] // 1000}k")
         for team in sorted(vm, key=lambda t: order.index(t) if t in order else 99):
+            if team not in r["diag"]:
+                lines.append(f"- {vm[team]}: did not run (no decision log), excluded from the stats")
+                continue
             dg = r["diag"].get(team, {})
             pr = dg.get("problems") or []
             won = ", ".join(f"{s} ({p // 1000 if p else 0}k)" for s, p in dg.get("won", []))

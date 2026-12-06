@@ -150,6 +150,7 @@ Local extra teams (iota...mu) must exist on the local server first (`keys_local.
 4. Flip the default only after it wins, and update `spicebot/README.md` (config table) and `strategie/02_PLAN_IMPLEMENTARE.md` §16.
 
 ## Current status (5 Dec 2026, updated after the 40-outpost tests)
+- 6 Dec (branch `outpost-value-ab`): new outpost value `value_ppo` (population per outpost) and two auction strategies, A `keep_big_slot` (keep a slot for a 2-zone outpost, up to 85% of free cash) and B `pair_planner` (bid only on the best affordable pair). All off by default; `configs/strat_a.json` / `strat_b.json`; compare with `tools/campaign.py --variants A=configs/strat_a.json B=configs/strat_b.json`.
 - 6 Dec: of the adaptive auction/timing/pricing features (commit aed2078), the new clock sync, learned send lead, bargain bids, price hold and cash-limited opening stay ON; `rating_floor`, `adaptive_budget` and `two_shot` are OFF by default, because they lost in two local matches (rating_floor dropped the price from ~43 to 29-34; adaptive budget spent 84-88k at the auction). Details in `spicebot/README.md`.
 
 - Bot complete and validated locally: model predicts real sales exactly in 184/226 cases; estimates `dpc`/`k` correctly; plays consecutive games; zero errors in the final 2-second-tick check (our 4 bots averaged 633k vs 459k for the old config).

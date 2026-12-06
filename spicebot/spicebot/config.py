@@ -68,6 +68,17 @@ class BotConfig:
     valuation_v2: bool = True                # best mean in two robustness suites (with share_exponent 0.5 + shelf cap)
     share_exponent: float = 0.5              # zone share = (ours/total)**exp; <1 leans toward the whole zone (we win ratings)
     shelf_cap_value: bool = True             # cap a store's value by what its shelf can sell per tick
+    # outpost value = population per outpost of its zones (corr. 0.9 with real revenue in games 12/15)
+    value_ppo: bool = False
+    big_ppo_top: float = 0.2                 # maps without 2-zone outposts: the top share by ppo counts as big
+    # strategy A: while we hold no 2-zone outpost and an affordable one is still ahead, buy at most one ordinary one
+    keep_big_slot: bool = False
+    # strategy B: bid only on outposts of the most valuable pair we can afford, by expected price
+    pair_planner: bool = False
+    pp_price_margin: float = 0.15            # cap = expected price x (1 + margin), at most big_share of free cash
+    pp_prior_small: float = 0.10             # ordinary outpost price / starting cash, no history (x 0.5..1.5 by value)
+    pp_k: int = 5                            # nearest observed outposts (by value percentile) for the price
+    pp_window: float = 0.15                  # ... within this distance in value percentile
     # 'sorter' mode: imitate a naive rival (rank by shelf + population, fixed share of cash, last-moment bid)
     auction_mode: str = "value"              # value | sorter
     sorter_shelf_w: float = 1.0

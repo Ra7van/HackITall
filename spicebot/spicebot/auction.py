@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import bidding
+from .planner import best_target, expected_price_frac
 from .timing import ClockSync, clamp_lead, k_for, now_ms
 from .transport import RestClient
 
@@ -67,6 +68,9 @@ class AuctionEngine:
         self.round_hist: dict[int, list[tuple[float, int, str | None]]] = {}   # (recv, high, leader) per round
         self.late_jumps: list[float] = []          # final / visible-at-snipe-time - 1 (persisted)
         self.big_prices: list[float] = []          # price / starting cash of top stores (persisted)
+        self._big_prices_other: list[float] = []   # the other definition's list, kept as loaded
+        self.price_hist: list[tuple[float, float]] = []       # (ppo percentile, price / cash) earlier games
+        self.price_hist_game: list[tuple[float, float]] = []  # ... this game's auction
         self.lost_bids = 0            # rounds lost in a row in which we sent a bid (reset on a win)
 
     # ------------------------------------------------------------------ persistent memory
@@ -83,7 +87,12 @@ class AuctionEngine:
             return
         self.rival_fracs = {k: list(v)[-60:] for k, v in (m.get("rival_fracs") or {}).items()}
         self.late_jumps = [float(x) for x in (m.get("late_jumps") or []) if isinstance(x, (int, float))][-200:]
-        self.big_prices = [float(x) for x in (m.get("big_prices") or []) if isinstance(x, (int, float))][-50:]
+        key, other = self._big_keys()
+        self.big_prices = [float(x) for x in (m.get(key) or []) if isinstance(x, (int, float))][-50:]
+        self._big_prices_other = [float(x) for x in (m.get(other) or []) if isinstance(x, (int, float))][-50:]
+        self.price_hist = [(float(p[0]), float(p[1])) for p in (m.get("price_hist") or [])
+                           if isinstance(p, (list, tuple)) and len(p) == 2
+                           and all(isinstance(x, (int, float)) for x in p)][-200:]
         if self.cfg.learn_across_games:
             if self.cfg.clock_drift_v3 and isinstance(m.get("clock_slope"), (int, float)):
                 self.clock.seed_slope(float(m["clock_slope"]))
@@ -247,12 +256,37 @@ class AuctionEngine:
         expected = len(self.w.stores) * per_store / len(self.w.zones)
         return max(0.0, expected - len(self.w.zones[zid].store_ids))
 
+    def ppo(self, sid: int) -> float:
+        """Population per outpost: sum over the store's zones of zone population / outposts in the zone."""
+        total = 0.0
+        for zid in self.w.stores[sid].zones:
+            z = self.w.zones.get(zid)
+            if z is not None and z.store_ids:
+                total += z.pop / len(z.store_ids)
+        return total
+
+    def _ppo_capped(self, sid: int) -> float:
+        """ppo limited by what the store's shelf can sell per tick (same cap as _value_v2)."""
+        v = self.ppo(sid)
+        if not self.cfg.shelf_cap_value:
+            return v
+        shelf = self.w.stores[sid].shelf or 0
+        if shelf <= 0:
+            return v
+        R = self.est.reservation
+        u = self.w.c_min or 1
+        buy_frac = max(0.05, (R - u) / (2 * R)) if R > 0 else 0.35
+        return min(v, shelf / (self.est.dpc * buy_frac))
+
     def marginal_values(self, current_store: int | None) -> dict[int, float]:
         """Marginal value (customer-equivalents) of each candidate store given our holdings."""
         me = self.w.team_name
         held = {sid for sid, s in self.w.stores.items() if s.owner == me}
         cap = self.cap_stores()
         cands = self._pending_store_ids(current_store) | ({current_store} if current_store else set())
+        if self.cfg.value_ppo:
+            return {i: self._ppo_capped(i) + (self._denial_bonus(i, held) if self.cfg.denial_weight > 0 else 0.0)
+                    for i in cands}
         out: dict[int, float] = {}
         base_w = self._weights(held, current_store)
         base = self._value(held, base_w)
@@ -436,6 +470,22 @@ class AuctionEngine:
             self.jlog("auction_skip", round=rid, store=sid, reason="no_free_budget", balance=balance,
                       reserve=self.reserve_needed(len(held) + need))
             return None
+        b0_slot = int(self.s.get("startingBalance", 0)) or balance
+        # A and B only where zone membership is known (else the outpost is valued as average, as before)
+        zones_known = self.w.membership_coverage() >= 0.999 and bool(self.w.stores[sid].zones)
+        if zones_known and self._keep_slot_skip(sid, held, need, must, free, b0_slot):
+            self.jlog("auction_skip", round=rid, store=sid, reason="keep_big_slot", free=free,
+                      big_price=self.expected_big_price(b0_slot))
+            return None
+        in_plan, plan_price, partner_price = False, 0, 0
+        if self.cfg.pair_planner and not must and zones_known:
+            in_plan, plan_price, partner_price = self._pair_plan(sid, mv, need, free, b0_slot)
+            if in_plan is None:
+                in_plan = False      # nothing fits at the expected prices: normal rules
+            elif not in_plan:
+                self.jlog("auction_skip", round=rid, store=sid, reason="not_in_plan", free=free,
+                          price_exp=plan_price, value=my_v)
+                return None
         if my_v <= 0:
             if self.w.membership_coverage() < 0.999 or not self.w.stores[sid].zones:
                 my_v = max(1e-6, alt) if alt > 0 else 1.0     # unknown store: treat as average, do not skip
@@ -452,7 +502,9 @@ class AuctionEngine:
         q = self._percentile(my_v, list(mv.values()))
         if adaptive:
             threshold = bidding.skip_threshold(threshold, d)
-        if not must and ratio < threshold:
+        big_wait = bool(self.cfg.keep_big_slot and zones_known and need == 1 and held and self.is_big(sid)
+                        and not any(self.is_big(x) for x in held))
+        if not must and not in_plan and not big_wait and ratio < threshold:
             if self.cfg.bargain_bids and need >= self.cap_stores() and ratio >= self.cfg.bargain_min_ratio:
                 return self._bargain_plan(ev, rid, sid, free, balance, need, progress, q, d, ratio, my_v, alt)
             self.jlog("auction_skip", round=rid, store=sid, value=my_v, alt=alt, ratio=ratio, threshold=threshold)
@@ -496,6 +548,13 @@ class AuctionEngine:
                 arb = max(1.0, arb)      # the crowd rates top stores highly; that is no reason to pay less
             ceiling = max(int(free), top) if free > 0 else cap
             cap = min(int(cap * arb), ceiling)
+        if in_plan:
+            want = int(plan_price * (1 + self.cfg.pp_price_margin))
+            cap = min(int(self.cfg.big_share * free), max(cap, want))
+            if partner_price:
+                cap = min(cap, max(want, int(free) - partner_price))   # leave room for the other one of the pair
+        if self.cfg.keep_big_slot and not must and zones_known and self.is_big(sid):
+            cap = min(cap, int(self.cfg.big_share * free))             # spec: 85% of free cash, not 100%
         # never pay more than what any eligible rival can afford (+1)
         cap_s = self.cap_stores()
         rival_max = 0
@@ -675,6 +734,10 @@ class AuctionEngine:
                 self._record_big_price(ev)
             except (KeyError, AttributeError):
                 pass
+            try:
+                self._record_price(ev)
+            except (KeyError, AttributeError):
+                pass
             plan = self.plans.get(rid)
             if plan:
                 plan.done = True
@@ -780,18 +843,85 @@ class AuctionEngine:
 
     def _extra_memory(self) -> dict:
         return {"late_jumps": [round(x, 4) for x in self.late_jumps[-200:]],
-                "big_prices": [round(x, 4) for x in self.big_prices[-50:]]}
+                self._big_keys()[0]: [round(x, 4) for x in self.big_prices[-50:]],
+                self._big_keys()[1]: [round(x, 4) for x in self._big_prices_other[-50:]],
+                "price_hist": [[round(a, 4), round(b, 4)] for a, b in (self.price_hist + self.price_hist_game)[-200:]]}
 
     # ------------------------------------------------------------------ big-store budget
     def is_big(self, sid: int) -> bool:
         """A top store: serves 2+ zones (the spec: keep money for a 2-zone outpost), or ranks high by what the crowd
-        looks at (shelf + reachable population percentile on this map)."""
+        looks at (shelf + reachable population percentile on this map).
+        Strategies A/B: 2+ zones only; on a map without any, the top big_ppo_top share by population per outpost."""
+        if self._big_v2():
+            pool = [self.ppo(x) for x in self.w.stores]
+            pct = {x: self._percentile(v, pool) for x, v in zip(self.w.stores, pool)}
+            # a 2-zone outpost in two crowded zones can be worth less than an average one: it must also be
+            # at least as valuable as the median outpost of the map
+            qualified = {x for x, s in self.w.stores.items() if len(s.zones) >= 2 and pct[x] >= 0.5}
+            if qualified:
+                return sid in qualified
+            return pct.get(sid, 0.0) >= 1.0 - self.cfg.big_ppo_top
         return len(self.w.stores[sid].zones) >= 2 or self._consensus_score(sid) >= self.cfg.big_q
+
+    def _big_keys(self) -> tuple[str, str]:
+        """Memory keys for top-store prices: (this config's definition, the other one). A and B call a store big
+        by zones + value, the old rule also by crowd score, so their price lists must not mix."""
+        return ("big_prices_v2", "big_prices") if self._big_v2() else ("big_prices", "big_prices_v2")
+
+    def _big_v2(self) -> bool:
+        return bool(self.cfg.keep_big_slot or self.cfg.pair_planner)
+
+    def _keep_slot_skip(self, sid: int, held: list[int], need: int, must: bool, free: int, b0: int) -> bool:
+        """Strategy A: the last free slot waits for a 2-zone outpost while one we can afford is still ahead."""
+        if not self.cfg.keep_big_slot or must or need != 1 or not held:
+            return False             # not held: a single-slot server, never hold the only slot
+        if self.is_big(sid) or any(self.is_big(x) for x in held):
+            return False
+        if not any(self.is_big(x) for x in self._pending_store_ids(sid)):
+            return False
+        return self.expected_big_price(b0) <= self.cfg.big_share * free
 
     def expected_big_price(self, b0: int) -> int:
         xs = sorted(self.big_prices)
         frac = xs[len(xs) // 2] if len(xs) >= 2 else self.cfg.big_price_prior
         return int(frac * b0)
+
+    # ------------------------------------------------------------------ strategy B: pair planner
+    def _ppo_pct(self, sid: int) -> float:
+        return self._percentile(self.ppo(sid), [self.ppo(x) for x in self.w.stores])
+
+    def _record_price(self, ev: dict) -> None:
+        sid = self.w.store_by_name.get(ev.get("storeName"))
+        price = int(ev.get("currentHighBid") or 0)
+        b0 = int(self.s.get("startingBalance", 0))
+        if sid is None or b0 <= 0 or price <= 0 or not ev.get("currentLeader"):
+            return
+        self.price_hist_game.append((round(self._ppo_pct(sid), 4), round(price / b0, 4)))
+
+    def _expected_price(self, sid: int, b0: int) -> int:
+        """This auction's closed rounds first, then earlier games, then the priors (top store / ordinary)."""
+        pct = self._ppo_pct(sid)
+        if self.is_big(sid):
+            prior = self.expected_big_price(b0) / b0
+        else:
+            prior = self.cfg.pp_prior_small * (0.5 + pct)      # ordinary: 0.5x .. 1.5x by value on the map
+        k, win = self.cfg.pp_k, self.cfg.pp_window
+        prior = expected_price_frac(pct, self.price_hist, prior, k, win)
+        return int(expected_price_frac(pct, self.price_hist_game, prior, k, win) * b0)
+
+    def _pair_plan(self, sid: int, mv: dict[int, float], need: int, free: int,
+                   b0: int) -> tuple[bool | None, int, int]:
+        """Is the current store in the most valuable set of outposts still ahead that we can afford?
+        Returns (in plan, its expected price, expected price of its partner in the pair or 0); in plan is None
+        when nothing fits at the expected prices (no plan: the normal rules decide, so a late cheap store is not
+        skipped). Ties go to the current store."""
+        prices = {x: self._expected_price(x, b0) for x in mv}
+        cands = {x: (v * (1 + 1e-9) if x == sid else v, prices[x]) for x, v in mv.items()}
+        target = best_target(cands, int(free), min(2, need), self.cfg.big_share)
+        if not target:
+            return None, prices.get(sid, 0), 0
+        partner = sum(prices[x] for x in target if x != sid) if sid in target else 0
+        return sid in target, prices.get(sid, 0), partner
 
     def _record_big_price(self, ev: dict) -> None:
         sid = self.w.store_by_name.get(ev.get("storeName"))

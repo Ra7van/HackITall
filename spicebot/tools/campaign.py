@@ -37,6 +37,27 @@ FILLERS = ["rival-escalator", "rival-escalator", "rival-escalator", "rival-climb
 SKEW = "-0.05,30000,1500"
 
 
+def parse_variants(specs: list[str] | None) -> dict[str, str]:
+    """--variants NAME=config.json ...; the six default variants when not given."""
+    if not specs:
+        return dict(VARIANTS)
+    out = {}
+    for sp in specs:
+        name, sep, path = sp.partition("=")
+        if not sep or not name or not path:
+            raise SystemExit(f"bad --variants entry {sp!r}: expected NAME=config.json")
+        if name in out:
+            raise SystemExit(f"duplicate --variants name {name!r}")
+        out[name] = path
+    return out
+
+
+def fillers(n: int, pool: list[str] | None = None) -> list[str]:
+    """n rival bots, cycling through `pool` (default FILLERS): fills 20 teams whatever the number of variants."""
+    pool = pool or FILLERS
+    return [pool[j % len(pool)] for j in range(n)]
+
+
 def diagnose(path: str) -> dict:
     """Facts from one of our bot's decision logs: what went wrong in this run."""
     recs = []
@@ -118,16 +139,19 @@ def run(a) -> None:
     res_path = os.path.join(out_dir, "results.jsonl")
     done = sum(1 for _ in open(res_path, encoding="utf-8")) if os.path.exists(res_path) else 0
     teams = TEAMS[:20]
-    names = list(VARIANTS)
+    variants = parse_variants(a.variants)
+    names = list(variants)
+    if not 1 <= len(names) <= 20:
+        raise SystemExit("between 1 and 20 variants")
     for m in range(done, done + a.matches):
         map_id = a.maps[m % len(a.maps)]
         skew = a.skew_every > 0 and m % a.skew_every == a.skew_every - 1
         slots = teams[(3 * m) % 20:] + teams[:(3 * m) % 20]
         players, vmap = [], {}
         for i, v in enumerate(names):
-            players.append(f"spice@{VARIANTS[v]}:{slots[i]}")
+            players.append(f"spice@{variants[v]}:{slots[i]}")
             vmap[f"Team {slots[i].capitalize()}"] = v
-        for j, f in enumerate(FILLERS[:20 - len(names)]):
+        for j, f in enumerate(fillers(20 - len(names), a.fillers)):
             players.append(f"{f}:{slots[len(names) + j]}")
         log_dir = os.path.join(out_dir, f"m{m}")
         tmp = os.path.join(out_dir, "last.jsonl")
@@ -271,6 +295,10 @@ def main() -> None:
     ap.add_argument("--tick-ms", type=int, default=1000)
     ap.add_argument("--round-s", type=int, default=4)
     ap.add_argument("--skew-every", type=int, default=2)
+    ap.add_argument("--variants", nargs="+", default=None, metavar="NAME=CONFIG",
+                    help="our bots (one per variant); default: the six night1 variants")
+    ap.add_argument("--fillers", nargs="+", default=None, metavar="KIND",
+                    help="rival bots, cycled to fill 20 teams (match.py kinds, e.g. rival-sniper rival-random)")
     ap.add_argument("--report", default=None, help="only rebuild REPORT.md from this results.jsonl")
     a = ap.parse_args()
     if a.report:

@@ -52,6 +52,25 @@ python tools\launch_multi.py --server http://HOST:8080 --keys-file keys_X.json -
 
 Panou live (doar citire): `python -u tools\watch.py --server http://HOST:8080 --keys-file keys_X.json --team "Team 1" --names logs\joc\names.json --events "logs\joc\Team_1_*.events.jsonl"`
 
+## Evaluare după populația pe outpost + strategiile A și B (6 dec, implicit oprite)
+
+Design: `docs/superpowers/specs/2026-12-06-evaluare-outposturi-si-slot-design.md`.
+
+| Flag | Ce face |
+|---|---|
+| `value_ppo` | valoare outpost = Σ peste zonele lui (populația zonei ÷ outposturi în zonă), limitată de raft; bonusul de blocare a monopolului rămâne |
+| `keep_big_slot` (A) | cât timp nu avem outpost cu 2+ zone și mai urmează unul accesibil (preț așteptat ≤ 85% din cash-ul liber), cumpărăm cel mult unul obișnuit; log `auction_skip reason=keep_big_slot` |
+| `pair_planner` (B) | ofertăm doar pe outposturile din cea mai valoroasă pereche pe care ne-o permitem (preț așteptat din rundele închise, apoi din memorie, apoi prior); log `auction_skip reason=not_in_plan` |
+
+„Outpost mare” la A și B = 2+ zone **și** cel puțin cât outpostul median al hărții (după populația pe outpost); dacă nu există niciunul, top 20% după populația pe outpost (`big_ppo_top`).
+Verificare pe meciurile reale 12 și 15 (`python tools/value_check.py <dump> ...`): corelația cu venitul real pe outpost e 0,91 / 0,90 cu formula nouă și 0,89 / 0,90 cu cea veche. La începutul licitației cele două formule ordonează outposturile aproape la fel; câștigul formulei noi e simplitatea.
+
+Configurații: `configs/strat_a.json`, `configs/strat_b.json` (ambele cu `value_ppo`, `reserve_v2`, `clock_drift_v3`, `sse_refresh`). Meciuri A contra B, cu rivalii până la 20 de echipe:
+
+```bash
+caffeinate -is python3 -u tools/campaign.py --name ab1 --matches 12 --maps 2 3 4 --variants A=configs/strat_a.json B=configs/strat_b.json
+```
+
 ## Configurația finală (rezultatul tuning-ului)
 
 | Reglaj | Valoare | De ce |

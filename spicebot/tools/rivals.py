@@ -12,6 +12,8 @@ pricing idea, but with demand-sized supply (our world model), so they are not we
               steady price (~0.56 R), rolling 20-tick contracts.
   valuer    : (ioan 1) one bid ~4.5 s before the end at its own valuation (or +5% over the high bid if that
               is still under its cap); steady price (~0.55 R).
+  random    : wildcard: the auction style of one mode and the pricing style of another, both picked at random,
+              every number shaken by +-40% (params {"seed": N} makes it repeatable).
 
 Prices are fractions of R = k * average wholesale price (k assumed 3, as in every game so far) and bids are
 fractions of the starting cash, so the bots scale with the map. Only the team's own key is used.
@@ -24,6 +26,7 @@ import argparse
 import json
 import os
 import queue
+import random
 import re
 import sys
 import threading
@@ -53,6 +56,33 @@ MODES = {
 }
 
 
+PRICE_KEYS = ("price", "p0", "p_slope", "p_max", "p_low", "r_hi", "p_up_every", "p_fixed", "dur")
+
+
+def random_params(rng: random.Random) -> tuple[str, str, dict]:
+    """Wildcard rival: auction keys from one random mode, price keys from another, numbers jittered +-40%.
+    Returns (auction mode, price mode, params)."""
+    a_mode, p_mode = rng.choice(sorted(MODES)), rng.choice(sorted(MODES))
+    out = {k: v for k, v in MODES[a_mode].items() if k not in PRICE_KEYS}
+    out.update({k: v for k, v in MODES[p_mode].items() if k in PRICE_KEYS})
+    for k, v in list(out.items()):
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v:
+            out[k] = v * rng.uniform(0.6, 1.4)
+    for k in ("p0", "p_max", "p_low", "p_fixed"):
+        if k in out:
+            out[k] = min(0.7, max(0.3, out[k]))
+    if "p_max" in out and "p0" in out:
+        out["p_max"] = max(out["p_max"], out["p0"])
+    if "fix_max" in out:
+        out["fix_max"] = max(out["fix_max"], out.get("fix_frac", 0.0))
+    out["cap_frac"] = min(0.95, max(0.05, out["cap_frac"]))
+    out["min_rank"] = min(1.0, out["min_rank"])
+    out["dur"] = max(10, int(round(out["dur"])))
+    if "p_up_every" in out:
+        out["p_up_every"] = max(1, int(round(out["p_up_every"])))
+    return a_mode, p_mode, out
+
+
 def parse_limit(msg: str) -> int | None:
     m = re.search(r"limit of (\d+)", msg or "")
     return int(m.group(1)) if m else None
@@ -62,7 +92,13 @@ class Rival:
     def __init__(self, rest: RestClient, mode: str, params: dict) -> None:
         self.rest = rest
         self.mode = mode
-        self.P = {**COMMON, **MODES[mode], **params}
+        if mode == "random":
+            params = dict(params)
+            a_mode, p_mode, jit = random_params(random.Random(params.pop("seed", None)))
+            self.P = {**COMMON, **jit, **params}
+            print(f"random rival: auction like {a_mode}, prices like {p_mode}: {json.dumps(self.P)}", flush=True)
+        else:
+            self.P = {**COMMON, **MODES[mode], **params}
         self.w = World()
         self.cfg = BotConfig(assumed_k=self.P["k"], assumed_dpc=self.P["dpc"])
         self.est = Estimators(RuleParams(k=self.P["k"], dpc=self.P["dpc"]), self.w, self.cfg)
@@ -399,7 +435,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
     ap.add_argument("--api-key", required=True)
-    ap.add_argument("--mode", required=True, choices=sorted(MODES))
+    ap.add_argument("--mode", required=True, choices=sorted(MODES) + ["random"])
     ap.add_argument("--params", default="{}")
     a = ap.parse_args()
     rest = RestClient(a.server, a.api_key)

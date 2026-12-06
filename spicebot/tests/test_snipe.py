@@ -167,5 +167,42 @@ class SnipeTest(unittest.TestCase):
         self.assertEqual(eng.snipes_missed, 1)        # still logged: silent misses hid the game-15 bug
 
 
+class BidLogTest(unittest.TestCase):
+    """The bid record carries the high bid and leader we saw, so overpay (price - best rival bid) is measurable."""
+
+    def _run(self, v2):
+        rest = FakeRest(rtt=20.0)
+        logs = []
+        eng = make(rest, clock_sync_v2=True, adaptive_margin=False)
+        eng.jlog = lambda kind, **kw: logs.append((kind, kw))
+        ends = rest.server_ms() + 1200.0
+        eng.round_state[7] = {"status": "OPEN", "currentHighBid": 4000, "currentLeader": "rival"}
+        plan = RoundPlan(round_id=7, store_id=1, ends_at=ends, cap=50_000, amount=50_000 if not v2 else 1,
+                         v2=v2, m=0.3)
+        eng._snipe(plan)
+        return [kw for kind, kw in logs if kind == "bid"]
+
+    def test_full_cap_bid_logs_what_it_saw(self):
+        bids = self._run(v2=False)
+        self.assertEqual(len(bids), 1)
+        b = bids[0]
+        self.assertEqual((b["amount"], b["high_seen"], b["leader_seen"], b["cap"], b["m"]),
+                         (50_000, 4000, "rival", 50_000, None))
+
+    def test_amount_v2_bid_logs_markup(self):
+        b = self._run(v2=True)[0]
+        self.assertEqual((b["amount"], b["high_seen"], b["m"]), (5200, 4000, 0.3))   # ceil(4000 * 1.3)
+
+    def test_empty_round_logs_zero_high(self):
+        rest = FakeRest(rtt=20.0)
+        logs = []
+        eng = make(rest, clock_sync_v2=True, adaptive_margin=False)
+        eng.jlog = lambda kind, **kw: logs.append((kind, kw))
+        ends = rest.server_ms() + 1200.0
+        eng._snipe(RoundPlan(round_id=8, store_id=1, ends_at=ends, cap=9000, amount=9000))
+        b = [kw for kind, kw in logs if kind == "bid"][0]
+        self.assertEqual((b["high_seen"], b["leader_seen"]), (0, None))
+
+
 if __name__ == "__main__":
     unittest.main()

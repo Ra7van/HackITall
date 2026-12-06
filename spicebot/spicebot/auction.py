@@ -742,7 +742,11 @@ class AuctionEngine:
             else:
                 time.sleep(0.001)
 
-    def _attempt(self, plan: RoundPlan, amount: int, learn: bool = True, lead: float | None = None):
+    def _attempt(self, plan: RoundPlan, amount: int, learn: bool = True, lead: float | None = None,
+                 seen: dict | None = None):
+        """seen: the round state the bid was computed from; its high bid and leader go into the log so the
+        overpay of a win (price minus the best rival bid visible when we bid) can be measured afterwards."""
+        seen = seen or {}
         cd = self.cooldown_ms()
         if now_ms() - self.last_bid_attempt < cd:
             self._sleep_until(self.last_bid_attempt + cd + 2)
@@ -758,7 +762,9 @@ class AuctionEngine:
             extra = dict(srtt=round(dr.srtt, 1), rttvar=round(dr.rttvar, 1), reserve=round(dr.reserve, 1))
         self.jlog("bid", round=plan.round_id, amount=amount, status=r.status, code=r.error_code, msg=r.message[:160],
                   rtt=round(r.rtt_ms, 1), lead_ms=round(lead, 1) if lead is not None else None,
-                  left_ms=round(plan.ends_at - self.server_now(), 1), first_shot=not learn, **extra)
+                  left_ms=round(plan.ends_at - self.server_now(), 1), first_shot=not learn,
+                  high_seen=int(seen.get("currentHighBid") or 0), leader_seen=seen.get("currentLeader"),
+                  cap=plan.cap, m=round(plan.m, 3) if plan.v2 else None, **extra)
         return r
 
     def _on_snipe_missed(self, plan: RoundPlan, lead: float) -> None:
@@ -861,7 +867,7 @@ class AuctionEngine:
                         high = int(st.get("currentHighBid") or 0)
                         amt = max(min(plan.cap, plan.pred + inc), high + inc)
                         if amt <= plan.cap:
-                            self._attempt(plan, amt, learn=False, lead=lead)
+                            self._attempt(plan, amt, learn=False, lead=lead, seen=st)
                 lead = self._send_lead_ms(plan)
             self._sleep_until_server(plan.ends_at - lead)
             for attempt in range(3):
@@ -878,7 +884,7 @@ class AuctionEngine:
                 if amount > plan.cap:
                     self.jlog("bid_skip_over_cap", round=plan.round_id, high=high, cap=plan.cap)
                     return
-                r = self._attempt(plan, amount, lead=lead)
+                r = self._attempt(plan, amount, lead=lead, seen=st)
                 if r.ok:
                     return
                 code = r.error_code or ""

@@ -59,6 +59,15 @@ def diagnose(path: str) -> dict:
                                  "price": c.get("price"), "winner": c.get("winner"),
                                  "reachable": (p.get("cap") or 0) > (c.get("price") or 0)})
     errors = [r for r in recs if r.get("kind") in ("error", "exception") or r.get("level") == "error"]
+    # overpay of each win: price minus the high bid we saw when the winning bid left (first-price auction);
+    # only logs written after high_seen was added to the bid record have it
+    overpay = []
+    for c in won:
+        hit = [b for b in bids if b.get("round") == c["round"] and b.get("status") == 200
+               and b.get("amount") == c.get("price") and "high_seen" in b]
+        if hit:
+            overpay.append({"store": c.get("store"), "price": c.get("price"), "high_seen": hit[-1]["high_seen"],
+                            "overpay": c.get("price", 0) - hit[-1]["high_seen"]})
     d = {
         "team": me,
         "stores_won": len(won),
@@ -71,7 +80,10 @@ def diagnose(path: str) -> dict:
         "lost_planned": lost_planned,
         "rating_contest_ticks": len(k("rating_contest")),
         "errors": len(errors),
+        "overpay": overpay,
     }
+    if overpay:
+        d["overpay_per_win"] = sum(x["overpay"] for x in overpay) / len(overpay)
     return d
 
 
@@ -87,6 +99,9 @@ def problems(d: dict, m: dict, rank: int, n_teams: int) -> list[str]:
         out.append(f"lost {d['lost_reachable']} rounds below our cap (bid too low or too late)")
     if d["errors"]:
         out.append(f"{d['errors']} errors")
+    for x in d.get("overpay") or []:
+        if x["price"] and x["overpay"] > 0.5 * x["price"]:
+            out.append(f"overpaid {x['store']}: {x['price']} with {x['high_seen']} visible")
     so = m.get("stockout_store_ticks") or 0
     if so > 15:
         out.append(f"stockouts {so:.0f} store-ticks")
@@ -201,21 +216,22 @@ def report(res_path: str) -> None:
             for key in ("auction_spend", "stockout_store_ticks", "wasted_units", "avg_price"):
                 if mt.get(key) is not None:
                     p.setdefault(key, []).append(float(mt[key]))
-            for key in ("stores_won", "snipe_missed", "lost_reachable", "errors"):
+            for key in ("stores_won", "snipe_missed", "lost_reachable", "errors", "overpay_per_win"):
                 if key in dg:
                     p.setdefault(key, []).append(float(dg[key]))
             vf = r["verify"].get(team, {})
             p.setdefault("verify_prob", []).append(float(vf.get("PROBLEMA", 0)))
     f = lambda xs: statistics.mean(xs) if xs else float("nan")  # noqa: E731
     lines += ["| variant | n | rel score | rel (skew) | rel (no skew) | avg rank / 20 | best of ours | beat every rival | "
-              "stores | auction spend | stockouts | waste | missed snipes | lost below cap | verify PROBLEMA |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "stores | auction spend | overpay / win | stockouts | waste | missed snipes | lost below cap | verify PROBLEMA |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for v in sorted(per, key=lambda v: -f(per[v]["rel"])):
         p = per[v]
         lines.append(f"| {v} | {len(p['rel'])} | {f(p['rel']):.3f} | {f(p.get('rel_skew', [])):.3f} | "
                      f"{f(p.get('rel_noskew', [])):.3f} | {f(p['rank']):.1f} | {100 * f(p['best_ours']):.0f}% | "
                      f"{100 * f(p['beat_all_rivals']):.0f}% | {f(p.get('stores_won', [])):.2f} | "
-                     f"{f(p.get('auction_spend', [])):.0f} | {f(p.get('stockout_store_ticks', [])):.1f} | "
+                     f"{f(p.get('auction_spend', [])):.0f} | {f(p.get('overpay_per_win', [])):.0f} | "
+                     f"{f(p.get('stockout_store_ticks', [])):.1f} | "
                      f"{f(p.get('wasted_units', [])):.0f} | {f(p.get('snipe_missed', [])):.2f} | "
                      f"{f(p.get('lost_reachable', [])):.2f} | {f(p.get('verify_prob', [])):.2f} |")
     lines += ["", f"Best rival team / mean of ours: {f(best_rival):.3f} (over {len(best_rival)} matches)", "",
